@@ -7,6 +7,7 @@ from .models import Delivery
 class DeliveryAdmin(admin.ModelAdmin):
     list_display = (
         "tracking_code",
+        "pharmacy",
         "order",
         "driver",
         "status",
@@ -14,6 +15,12 @@ class DeliveryAdmin(admin.ModelAdmin):
         "dispatched_at",
         "delivered_at",
     )
-    list_filter = ("status", "created_at", "delivered_at")
-    search_fields = ("tracking_code", "order__order_number", "driver__email", "delivery_address")
+    list_filter = ("pharmacy", "status", "created_at", "delivered_at")
+    search_fields = (
+        "tracking_code",
+        "pharmacy__name",
+        "order__order_number",
+        "driver__email",
+        "delivery_address",
+    )
     readonly_fields = ("tracking_code", "assigned_at", "dispatched_at", "delivered_at", "created_at", "updated_at")

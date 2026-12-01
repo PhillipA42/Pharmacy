@@ -149,10 +149,11 @@ def create_order(
     ]
 
     _validate_prescription_for_items(prescription, requested_items)
-    if prescription is not None and prescription.items.exclude(
-        medication__pharmacy=pharmacy
-    ).exists():
-        raise ValidationError("Prescription contains medications outside this pharmacy.")
+    if prescription is not None:
+        if prescription.pharmacy_id != pharmacy.id:
+            raise ValidationError("Prescription does not belong to this pharmacy.")
+        if prescription.items.exclude(medication__pharmacy=pharmacy).exists():
+            raise ValidationError("Prescription contains medications outside this pharmacy.")
 
     order = Order.objects.create(
         pharmacy=pharmacy,

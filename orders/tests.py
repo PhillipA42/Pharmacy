@@ -94,7 +94,9 @@ class OrderApiTests(APITestCase):
 
     def _create_approved_rx(self, qty=10):
         rx = Prescription.objects.create(
-            patient=self.customer,
+            pharmacy=self.pharmacy,
+            patient=self.pharmacy_customer,
+            submitted_by=self.pharmacist,
             document=SimpleUploadedFile("rx.pdf", b"%PDF-1.4 test", content_type="application/pdf"),
             status=Prescription.Status.APPROVED,
             reviewed_by=self.pharmacist,

@@ -3,10 +3,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.permissions import is_pharmacist_or_admin
 from notifications.models import Notification
 from notifications.services import notify_user
 from orders.models import Order
+from pharmacies.models import PharmacyStaff
 
 from .models import Delivery
 
@@ -42,16 +42,22 @@ DISPATCHABLE_ORDER_STATUSES = {
 }
 
 
-def _validate_driver(driver) -> None:
+def _validate_driver(driver, pharmacy) -> None:
     if not driver.is_active:
         raise ValidationError("Selected delivery driver is inactive.")
-    if not (driver.is_superuser or driver.role in {User.Role.DELIVERY, User.Role.ADMIN}):
-        raise ValidationError("Assigned user must have the DELIVERY or ADMIN role.")
+    if not PharmacyStaff.objects.filter(
+        pharmacy=pharmacy,
+        user=driver,
+        role=PharmacyStaff.Role.DELIVERY_DRIVER,
+        is_active=True,
+    ).exists():
+        raise ValidationError("Assigned user must be an active delivery driver in this pharmacy.")
 
 
 @transaction.atomic
 def create_delivery(
     *,
+    pharmacy,
     order_id: int,
     driver_id: int | None = None,
     delivery_address: str = "",
@@ -59,7 +65,14 @@ def create_delivery(
     delivery_notes: str = "",
 ) -> Delivery:
     """Create a delivery record for a confirmed/preparing order."""
-    order = Order.objects.select_for_update().select_related("customer").get(pk=order_id)
+    order = (
+        Order.objects.select_for_update()
+        .select_related("customer")
+        .get(pk=order_id, pharmacy=pharmacy)
+    )
+
+    if order.sale_type != Order.SaleType.DELIVERY:
+        raise ValidationError("A delivery can only be created for a delivery order.")
 
     if hasattr(order, "delivery"):
         raise ValidationError(f"Delivery already exists for order {order.order_number}.")
@@ -75,11 +88,12 @@ def create_delivery(
 
     if driver_id is not None:
         driver = User.objects.get(pk=driver_id)
-        _validate_driver(driver)
+        _validate_driver(driver, pharmacy)
         status = Delivery.Status.ASSIGNED
         assigned_at = timezone.now()
 
     delivery = Delivery.objects.create(
+        pharmacy=pharmacy,
         order=order,
         driver=driver,
         status=status,
@@ -110,18 +124,18 @@ def create_delivery(
 
 
 @transaction.atomic
-def assign_delivery_driver(delivery_id: int, *, driver_id: int) -> Delivery:
+def assign_delivery_driver(delivery_id: int, *, pharmacy, driver_id: int) -> Delivery:
     """Assign or reassign a delivery driver."""
     delivery = (
         Delivery.objects.select_for_update()
         .select_related("order", "order__customer")
-        .get(pk=delivery_id)
+        .get(pk=delivery_id, pharmacy=pharmacy)
     )
     if delivery.status == Delivery.Status.DELIVERED:
         raise ValidationError("Cannot assign a driver to an already delivered order.")
 
     driver = User.objects.get(pk=driver_id)
-    _validate_driver(driver)
+    _validate_driver(driver, pharmacy)
 
     delivery.driver = driver
     delivery.assigned_at = timezone.now()
@@ -152,6 +166,7 @@ def assign_delivery_driver(delivery_id: int, *, driver_id: int) -> Delivery:
 def update_delivery_status(
     delivery_id: int,
     *,
+    pharmacy,
     new_status: str,
     actor,
     delivery_notes: str = "",
@@ -160,11 +175,26 @@ def update_delivery_status(
     delivery = (
         Delivery.objects.select_for_update()
         .select_related("order", "order__customer")
-        .get(pk=delivery_id)
+        .get(pk=delivery_id, pharmacy=pharmacy)
     )
-    order = Order.objects.select_for_update().get(pk=delivery.order_id)
+    order = Order.objects.select_for_update().get(pk=delivery.order_id, pharmacy=pharmacy)
 
-    if not is_pharmacist_or_admin(actor) and delivery.driver_id != actor.id:
+    workspace_manager = PharmacyStaff.objects.filter(
+        pharmacy=pharmacy,
+        user=actor,
+        is_active=True,
+        role__in={PharmacyStaff.Role.OWNER, PharmacyStaff.Role.PHARMACIST},
+    ).exists()
+    assigned_driver = (
+        delivery.driver_id == actor.id
+        and PharmacyStaff.objects.filter(
+            pharmacy=pharmacy,
+            user=actor,
+            role=PharmacyStaff.Role.DELIVERY_DRIVER,
+            is_active=True,
+        ).exists()
+    )
+    if not workspace_manager and not assigned_driver:
         raise ValidationError("You can only update deliveries assigned to you.")
 
     allowed = ALLOWED_DELIVERY_TRANSITIONS.get(delivery.status, set())

@@ -4,7 +4,7 @@ from django.db import models
 
 
 class Prescription(models.Model):
-    """Customer-uploaded medical prescription reviewed by a pharmacist."""
+    """Prescription record owned by one pharmacy workspace and customer."""
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending Review"
@@ -12,10 +12,22 @@ class Prescription(models.Model):
         REJECTED = "REJECTED", "Rejected"
         EXPIRED = "EXPIRED", "Expired"
 
-    patient = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+    pharmacy = models.ForeignKey(
+        "pharmacies.Pharmacy",
         on_delete=models.CASCADE,
         related_name="prescriptions",
+    )
+    patient = models.ForeignKey(
+        "orders.Customer",
+        on_delete=models.PROTECT,
+        related_name="prescriptions",
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_prescriptions",
     )
     document = models.FileField(
         upload_to="prescriptions/",
@@ -49,6 +61,7 @@ class Prescription(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["pharmacy", "status", "created_at"]),
             models.Index(fields=["patient", "status"]),
             models.Index(fields=["status", "created_at"]),
         ]

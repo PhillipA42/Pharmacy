@@ -75,6 +75,7 @@ class PharmacyStaff(models.Model):
         CASHIER = "CASHIER", "Cashier"
         INVENTORY_MANAGER = "INVENTORY_MANAGER", "Inventory Manager"
         ASSISTANT = "ASSISTANT", "Pharmacy Assistant"
+        DELIVERY_DRIVER = "DELIVERY_DRIVER", "Delivery Driver"
 
     pharmacy = models.ForeignKey(
         Pharmacy,

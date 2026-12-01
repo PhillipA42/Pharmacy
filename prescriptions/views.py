@@ -1,33 +1,31 @@
 from django.db.models import Q
-from rest_framework import permissions, status, viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from accounts.permissions import IsPharmacistOrAdmin, is_pharmacist_or_admin
+from pharmacies.mixins import TenantScopedViewSetMixin
+from pharmacies.permissions import IsWorkspacePrescriptionAccess
 
 from .models import Prescription
 from .serializers import PrescriptionReviewSerializer, PrescriptionSerializer
 
 
-class PrescriptionViewSet(viewsets.ModelViewSet):
-    """Upload and manage customer prescriptions; pharmacists review and approve."""
+class PrescriptionViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
+    """Manage and review prescriptions within the active pharmacy workspace."""
 
+    queryset = Prescription.objects.all()
     serializer_class = PrescriptionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsWorkspacePrescriptionAccess]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
-        if getattr(self, "swagger_fake_view", False):
-            return Prescription.objects.none()
-
-        queryset = Prescription.objects.select_related(
+        queryset = super().get_queryset().select_related(
             "patient", "reviewed_by"
         ).prefetch_related("items__medication")
-
-        if not is_pharmacist_or_admin(self.request.user):
-            return queryset.filter(patient=self.request.user)
+        if getattr(self, "swagger_fake_view", False):
+            return queryset
 
         status_filter = self.request.query_params.get("status")
         if status_filter:
@@ -48,7 +46,10 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         return queryset
 
     def perform_create(self, serializer):
-        serializer.save(patient=self.request.user)
+        serializer.save(
+            pharmacy=self.get_current_pharmacy(),
+            submitted_by=self.request.user,
+        )
 
     def _ensure_pending_for_edit(self, prescription: Prescription):
         if prescription.status != Prescription.Status.PENDING:
@@ -67,7 +68,7 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
     @action(
         detail=True,
         methods=["post"],
-        permission_classes=[IsPharmacistOrAdmin],
+        permission_classes=[IsWorkspacePrescriptionAccess],
         serializer_class=PrescriptionReviewSerializer,
     )
     def review(self, request, pk=None):
@@ -79,7 +80,10 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = PrescriptionReviewSerializer(data=request.data)
+        serializer = PrescriptionReviewSerializer(
+            data=request.data,
+            context={"request": request},
+        )
         serializer.is_valid(raise_exception=True)
         updated = serializer.apply_review(prescription, reviewer=request.user)
         return Response(

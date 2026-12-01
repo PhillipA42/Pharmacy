@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from notifications.models import Notification
 from notifications.services import notify_user
+from orders.models import Customer
 
 from .models import Prescription, PrescriptionItem
 
@@ -33,6 +34,7 @@ class PrescriptionSerializer(serializers.ModelSerializer):
     """Serializer for uploading and viewing prescriptions."""
 
     patient_email = serializers.EmailField(source="patient.email", read_only=True)
+    patient_name = serializers.CharField(source="patient.full_name", read_only=True)
     reviewed_by_email = serializers.EmailField(
         source="reviewed_by.email", read_only=True, allow_null=True
     )
@@ -42,8 +44,11 @@ class PrescriptionSerializer(serializers.ModelSerializer):
         model = Prescription
         fields = (
             "id",
+            "pharmacy",
             "patient",
+            "patient_name",
             "patient_email",
+            "submitted_by",
             "document",
             "doctor_name",
             "clinic_name",
@@ -60,8 +65,10 @@ class PrescriptionSerializer(serializers.ModelSerializer):
         )
         read_only_fields = (
             "id",
-            "patient",
+            "pharmacy",
+            "patient_name",
             "patient_email",
+            "submitted_by",
             "status",
             "reviewed_by",
             "reviewed_by_email",
@@ -72,6 +79,16 @@ class PrescriptionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
+
+    patient = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
+
+    def validate_patient(self, value):
+        request = self.context.get("request")
+        if request and value.pharmacy_id != request.pharmacy.id:
+            raise serializers.ValidationError(
+                "Customer does not belong to the active pharmacy workspace."
+            )
+        return value
 
     def validate_document(self, value):
         if value.size > MAX_PRESCRIPTION_FILE_BYTES:
@@ -116,6 +133,12 @@ class PrescriptionReviewSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"items": "Duplicate medications are not allowed in items."}
                 )
+            request = self.context.get("request")
+            pharmacy = getattr(request, "pharmacy", None)
+            if pharmacy and any(item["medication"].pharmacy_id != pharmacy.id for item in items):
+                raise serializers.ValidationError(
+                    {"items": "Every prescribed medication must belong to this pharmacy."}
+                )
 
         return attrs
 
@@ -152,12 +175,13 @@ class PrescriptionReviewSerializer(serializers.Serializer):
                 ]
             )
 
-        notify_user(
-            recipient=prescription.patient,
-            notification_type=Notification.Type.PRESCRIPTION,
-            title=f"Prescription {prescription.status.title()}",
-            message=f"Your prescription #{prescription.pk} has been {prescription.status.lower()}.",
-            metadata={"prescription_id": prescription.pk, "status": prescription.status},
-        )
+        if prescription.pharmacy.owner:
+            notify_user(
+                recipient=prescription.pharmacy.owner,
+                notification_type=Notification.Type.PRESCRIPTION,
+                title=f"Prescription {prescription.status.title()}",
+                message=f"Prescription #{prescription.pk} for {prescription.patient.full_name} was {prescription.status.lower()}.",
+                metadata={"prescription_id": prescription.pk, "status": prescription.status},
+            )
 
         return prescription

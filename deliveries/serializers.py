@@ -20,6 +20,7 @@ class DeliverySerializer(serializers.ModelSerializer):
         model = Delivery
         fields = (
             "id",
+            "pharmacy",
             "tracking_code",
             "order",
             "order_number",

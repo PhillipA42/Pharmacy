@@ -13,6 +13,7 @@ class PrescriptionItemInline(admin.TabularInline):
 class PrescriptionAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "pharmacy",
         "patient",
         "doctor_name",
         "status",
@@ -20,7 +21,14 @@ class PrescriptionAdmin(admin.ModelAdmin):
         "valid_until",
         "created_at",
     )
-    list_filter = ("status", "created_at", "valid_until")
-    search_fields = ("patient__email", "doctor_name", "clinic_name", "review_notes")
+    list_filter = ("pharmacy", "status", "created_at", "valid_until")
+    search_fields = (
+        "pharmacy__name",
+        "patient__email",
+        "patient__full_name",
+        "doctor_name",
+        "clinic_name",
+        "review_notes",
+    )
     readonly_fields = ("reviewed_at", "created_at", "updated_at")
     inlines = [PrescriptionItemInline]

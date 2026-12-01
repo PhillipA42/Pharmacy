@@ -185,6 +185,7 @@ STAFF_ASSIGNABLE_ROLES = [
     (PharmacyStaff.Role.CASHIER, "Cashier"),
     (PharmacyStaff.Role.INVENTORY_MANAGER, "Inventory Manager"),
     (PharmacyStaff.Role.ASSISTANT, "Pharmacy Assistant"),
+    (PharmacyStaff.Role.DELIVERY_DRIVER, "Delivery Driver"),
 ]
 
 

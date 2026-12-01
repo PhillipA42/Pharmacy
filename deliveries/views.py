@@ -1,16 +1,16 @@
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import (
+    ObjectDoesNotExist,
+    ValidationError as DjangoValidationError,
+)
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema
-from rest_framework import mixins, permissions, status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from accounts.models import User
-from accounts.permissions import (
-    IsDeliveryOrPharmacistOrAdmin,
-    IsPharmacistOrAdmin,
-    is_pharmacist_or_admin,
-)
+from pharmacies.mixins import TenantScopedViewSetMixin
+from pharmacies.models import PharmacyStaff
+from pharmacies.permissions import IsWorkspaceDeliveryAccess, IsWorkspacePharmacistOrOwner
 
 from .models import Delivery
 from .serializers import (
@@ -23,6 +23,7 @@ from .services import assign_delivery_driver, create_delivery, update_delivery_s
 
 
 class DeliveryViewSet(
+    TenantScopedViewSetMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -31,42 +32,41 @@ class DeliveryViewSet(
     """Schedule, assign, and track order deliveries."""
 
     serializer_class = DeliverySerializer
-    permission_classes = [permissions.IsAuthenticated]
+    queryset = Delivery.objects.all()
+    permission_classes = [IsWorkspaceDeliveryAccess]
 
     def get_permissions(self):
         if self.action == "create":
-            return [IsPharmacistOrAdmin()]
+            return [IsWorkspacePharmacistOrOwner()]
         return super().get_permissions()
 
     def get_queryset(self):
+        queryset = super().get_queryset().select_related(
+            "order", "order__customer", "driver", "pharmacy"
+        )
         if getattr(self, "swagger_fake_view", False):
-            return Delivery.objects.none()
-
-        user = self.request.user
-        queryset = Delivery.objects.select_related("order", "order__customer", "driver")
-
-        if is_pharmacist_or_admin(user):
-            status_filter = self.request.query_params.get("status")
-            if status_filter:
-                queryset = queryset.filter(status=status_filter.upper())
-
-            driver_id = self.request.query_params.get("driver")
-            if driver_id and driver_id.isdigit():
-                queryset = queryset.filter(driver_id=int(driver_id))
-
-            search = self.request.query_params.get("q")
-            if search:
-                queryset = queryset.filter(
-                    Q(tracking_code__icontains=search)
-                    | Q(order__order_number__icontains=search)
-                    | Q(driver__email__icontains=search)
-                )
             return queryset
 
-        if user.role == User.Role.DELIVERY:
-            return queryset.filter(driver=user)
+        membership = self.request.pharmacy_membership
+        if membership.role == PharmacyStaff.Role.DELIVERY_DRIVER:
+            queryset = queryset.filter(driver=self.request.user)
 
-        return queryset.filter(order__customer=user)
+        status_filter = self.request.query_params.get("status")
+        if status_filter:
+            queryset = queryset.filter(status=status_filter.upper())
+
+        driver_id = self.request.query_params.get("driver")
+        if driver_id and driver_id.isdigit():
+            queryset = queryset.filter(driver_id=int(driver_id))
+
+        search = self.request.query_params.get("q")
+        if search:
+            queryset = queryset.filter(
+                Q(tracking_code__icontains=search)
+                | Q(order__order_number__icontains=search)
+                | Q(driver__email__icontains=search)
+            )
+        return queryset
 
     @extend_schema(request=DeliveryCreateSerializer, responses=DeliverySerializer)
     def create(self, request, *args, **kwargs):
@@ -76,11 +76,17 @@ class DeliveryViewSet(
 
         try:
             delivery = create_delivery(
+                pharmacy=self.get_current_pharmacy(),
                 order_id=serializer.validated_data["order"].id,
                 driver_id=driver.id if driver else None,
                 delivery_address=serializer.validated_data["delivery_address"],
                 recipient_phone=serializer.validated_data["recipient_phone"],
                 delivery_notes=serializer.validated_data["delivery_notes"],
+            )
+        except ObjectDoesNotExist:
+            return Response(
+                {"detail": "Order or driver not found in this pharmacy workspace."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
@@ -94,7 +100,7 @@ class DeliveryViewSet(
     @action(
         detail=True,
         methods=["post"],
-        permission_classes=[IsPharmacistOrAdmin],
+        permission_classes=[IsWorkspacePharmacistOrOwner],
         serializer_class=DeliveryAssignSerializer,
     )
     def assign(self, request, pk=None):
@@ -106,7 +112,13 @@ class DeliveryViewSet(
         try:
             updated = assign_delivery_driver(
                 delivery.id,
+                pharmacy=self.get_current_pharmacy(),
                 driver_id=serializer.validated_data["driver"].id,
+            )
+        except ObjectDoesNotExist:
+            return Response(
+                {"detail": "Driver not found."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
@@ -121,7 +133,7 @@ class DeliveryViewSet(
         detail=True,
         methods=["post"],
         url_path="update-status",
-        permission_classes=[IsDeliveryOrPharmacistOrAdmin],
+        permission_classes=[IsWorkspaceDeliveryAccess],
         serializer_class=DeliveryStatusUpdateSerializer,
     )
     def update_status(self, request, pk=None):
@@ -133,6 +145,7 @@ class DeliveryViewSet(
         try:
             updated = update_delivery_status(
                 delivery.id,
+                pharmacy=self.get_current_pharmacy(),
                 new_status=serializer.validated_data["status"],
                 actor=request.user,
                 delivery_notes=serializer.validated_data["delivery_notes"],

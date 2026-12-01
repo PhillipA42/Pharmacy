@@ -26,6 +26,20 @@ class IsWorkspacePharmacistOrOwner(IsWorkspaceMember):
     allowed_roles = {PharmacyStaff.Role.OWNER, PharmacyStaff.Role.PHARMACIST}
 
 
+class IsWorkspacePrescriptionAccess(IsWorkspacePharmacistOrOwner):
+    """Restrict prescription records to pharmacy owners and pharmacists."""
+
+
+class IsWorkspaceDeliveryAccess(IsWorkspaceMember):
+    """Allow owners, pharmacists, and workspace-assigned delivery drivers."""
+
+    allowed_roles = {
+        PharmacyStaff.Role.OWNER,
+        PharmacyStaff.Role.PHARMACIST,
+        PharmacyStaff.Role.DELIVERY_DRIVER,
+    }
+
+
 class IsWorkspaceInventoryAccess(IsWorkspaceMember):
     allowed_roles = {
         PharmacyStaff.Role.OWNER,

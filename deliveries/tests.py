@@ -68,10 +68,37 @@ class DeliveryApiTests(APITestCase):
             password="StrongPassword123!",
             role=User.Role.DELIVERY,
         )
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=self.driver,
+            role=PharmacyStaff.Role.DELIVERY_DRIVER,
+        )
         self.other_driver = User.objects.create_user(
             email="driver2@example.com",
             password="StrongPassword123!",
             role=User.Role.DELIVERY,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=self.other_driver,
+            role=PharmacyStaff.Role.DELIVERY_DRIVER,
+        )
+        self.other_pharmacy = Pharmacy.objects.create(
+            name="Other Pharmacy",
+            license_number="PPB-DEL-2",
+            phone_number="+254700000002",
+            address="Other Rd",
+            city="Nairobi",
+        )
+        self.foreign_driver = User.objects.create_user(
+            email="foreign-driver@example.com",
+            password="StrongPassword123!",
+            role=User.Role.DELIVERY,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=self.other_pharmacy,
+            user=self.foreign_driver,
+            role=PharmacyStaff.Role.DELIVERY_DRIVER,
         )
         self.order = create_order(
             pharmacy=self.pharmacy,
@@ -87,6 +114,7 @@ class DeliveryApiTests(APITestCase):
             new_status=Order.Status.CONFIRMED,
             actor=self.pharmacist,
         )
+        self.client.credentials(HTTP_X_PHARMACY_ID=str(self.pharmacy.id))
 
     def test_pharmacist_creates_and_driver_completes_delivery_syncs_order_and_notifications(self):
         self.client.force_authenticate(user=self.pharmacist)
@@ -134,3 +162,35 @@ class DeliveryApiTests(APITestCase):
                 notification_type=Notification.Type.DELIVERY,
             ).exists()
         )
+
+    def test_foreign_workspace_driver_cannot_be_assigned(self):
+        self.client.force_authenticate(user=self.pharmacist)
+        response = self.client.post(
+            reverse("deliveries:delivery-list"),
+            {"order": self.order.id, "driver": self.foreign_driver.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_other_workspace_member_cannot_read_delivery(self):
+        delivery = Delivery.objects.create(
+            pharmacy=self.pharmacy,
+            order=self.order,
+            delivery_address="Kileleshwa, Nairobi",
+        )
+        other_pharmacist = User.objects.create_user(
+            email="other-pharmacist@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=self.other_pharmacy,
+            user=other_pharmacist,
+            role=PharmacyStaff.Role.PHARMACIST,
+        )
+        self.client.credentials(HTTP_X_PHARMACY_ID=str(self.other_pharmacy.id))
+        self.client.force_authenticate(user=other_pharmacist)
+        response = self.client.get(
+            reverse("deliveries:delivery-detail", args=[delivery.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

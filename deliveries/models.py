@@ -13,7 +13,7 @@ def generate_tracking_code() -> str:
 
 
 class Delivery(models.Model):
-    """Delivery tracking record for a pharmacy order."""
+    """Delivery tracking record scoped to the pharmacy that owns its order."""
 
     class Status(models.TextChoices):
         PENDING_ASSIGNMENT = "PENDING_ASSIGNMENT", "Pending Assignment"
@@ -23,6 +23,11 @@ class Delivery(models.Model):
         DELIVERED = "DELIVERED", "Delivered"
         FAILED = "FAILED", "Delivery Failed"
 
+    pharmacy = models.ForeignKey(
+        "pharmacies.Pharmacy",
+        on_delete=models.CASCADE,
+        related_name="deliveries",
+    )
     order = models.OneToOneField(
         "orders.Order",
         on_delete=models.PROTECT,
@@ -54,6 +59,7 @@ class Delivery(models.Model):
         verbose_name_plural = "deliveries"
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["pharmacy", "status", "created_at"]),
             models.Index(fields=["driver", "status"]),
             models.Index(fields=["status", "created_at"]),
         ]

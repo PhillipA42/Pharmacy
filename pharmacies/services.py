@@ -137,6 +137,7 @@ NON_OWNER_STAFF_ROLES = {
     PharmacyStaff.Role.CASHIER,
     PharmacyStaff.Role.INVENTORY_MANAGER,
     PharmacyStaff.Role.ASSISTANT,
+    PharmacyStaff.Role.DELIVERY_DRIVER,
 }
 
 
@@ -154,7 +155,7 @@ def add_workspace_staff(
     """Add an existing user or provision a new user as staff in a pharmacy workspace."""
     if role not in NON_OWNER_STAFF_ROLES:
         raise ValidationError(
-            "Staff role must be PHARMACIST, CASHIER, INVENTORY_MANAGER, or ASSISTANT."
+            "Staff role must be a supported non-owner pharmacy role."
         )
 
     user = User.objects.filter(email__iexact=email).first()
@@ -226,7 +227,7 @@ def update_workspace_staff(
     if role is not None:
         if role not in NON_OWNER_STAFF_ROLES:
             raise ValidationError(
-                "Staff role must be PHARMACIST, CASHIER, INVENTORY_MANAGER, or ASSISTANT."
+                "Staff role must be a supported non-owner pharmacy role."
             )
         membership.role = role
         update_fields.append("role")
