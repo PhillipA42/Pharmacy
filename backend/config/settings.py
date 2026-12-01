@@ -188,8 +188,8 @@ SIMPLE_JWT = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Medicare Pharmacy API",
-    "DESCRIPTION": "API for the Medicare Pharmacy Management System",
+    "TITLE": "Pharmora API",
+    "DESCRIPTION": "API for the Pharmora multi-tenant pharmacy platform",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "ENUM_NAME_OVERRIDES": {

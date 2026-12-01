@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -8,6 +9,8 @@ from orders.models import Order
 from pharmacies.models import PharmacyStaff
 
 from .models import Delivery
+
+User = get_user_model()
 
 ALLOWED_DELIVERY_TRANSITIONS = {
     Delivery.Status.PENDING_ASSIGNMENT: {
