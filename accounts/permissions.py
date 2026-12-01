@@ -51,3 +51,17 @@ class IsDeliveryPersonnel(BasePermission):
                 or request.user.role in {User.Role.DELIVERY, User.Role.ADMIN}
             )
         )
+
+
+class IsDeliveryOrPharmacistOrAdmin(BasePermission):
+    """Allow access to delivery personnel, pharmacists, admins, or superusers."""
+
+    def has_permission(self, request, view):
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and (
+                is_pharmacist_or_admin(request.user)
+                or request.user.role == User.Role.DELIVERY
+            )
+        )

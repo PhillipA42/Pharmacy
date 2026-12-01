@@ -1,3 +1,108 @@
-from django.test import TestCase
+from datetime import timedelta
+from decimal import Decimal
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from catalog.models import Category, Medication
+from inventory.models import StockBatch
+from notifications.models import Notification
+from orders.models import Order
+from orders.services import create_order, transition_order_status
+
+from .models import Delivery
+
+User = get_user_model()
+
+
+class DeliveryApiTests(APITestCase):
+    def setUp(self):
+        self.category = Category.objects.create(name="First Aid")
+        self.med = Medication.objects.create(
+            category=self.category,
+            name="Antiseptic",
+            sku="ANT-200",
+            unit_price=Decimal("150.00"),
+        )
+        StockBatch.objects.create(
+            medication=self.med,
+            batch_number="ANT-B1",
+            quantity=30,
+            expiry_date=timezone.localdate() + timedelta(days=120),
+        )
+        self.customer = User.objects.create_user(
+            email="customer@example.com",
+            password="StrongPassword123!",
+            role=User.Role.CUSTOMER,
+        )
+        self.pharmacist = User.objects.create_user(
+            email="pharmacist@example.com",
+            password="StrongPassword123!",
+            role=User.Role.PHARMACIST,
+        )
+        self.driver = User.objects.create_user(
+            email="driver@example.com",
+            password="StrongPassword123!",
+            role=User.Role.DELIVERY,
+        )
+        self.other_driver = User.objects.create_user(
+            email="driver2@example.com",
+            password="StrongPassword123!",
+            role=User.Role.DELIVERY,
+        )
+        self.order = create_order(
+            customer=self.customer,
+            items_data=[{"medication": self.med, "quantity": 2}],
+            delivery_address="Kileleshwa, Nairobi",
+        )
+        transition_order_status(self.order.id, Order.Status.CONFIRMED, actor=self.pharmacist)
+
+    def test_pharmacist_creates_and_driver_completes_delivery_syncs_order_and_notifications(self):
+        self.client.force_authenticate(user=self.pharmacist)
+        create_resp = self.client.post(
+            reverse("deliveries:delivery-list"),
+            {"order": self.order.id, "driver": self.driver.id},
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_resp.data["status"], Delivery.Status.ASSIGNED)
+        delivery_id = create_resp.data["id"]
+
+        # Unassigned driver cannot see or update the delivery
+        self.client.force_authenticate(user=self.other_driver)
+        other_list = self.client.get(reverse("deliveries:delivery-list"))
+        self.assertEqual(len(other_list.data), 0)
+
+        # Assigned driver picks up -> order becomes OUT_FOR_DELIVERY
+        self.client.force_authenticate(user=self.driver)
+        transit_resp = self.client.post(
+            reverse("deliveries:delivery-update-status", args=[delivery_id]),
+            {"status": Delivery.Status.IN_TRANSIT},
+            format="json",
+        )
+        self.assertEqual(transit_resp.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.OUT_FOR_DELIVERY)
+
+        # Assigned driver delivers -> order becomes DELIVERED
+        delivered_resp = self.client.post(
+            reverse("deliveries:delivery-update-status", args=[delivery_id]),
+            {"status": Delivery.Status.DELIVERED, "delivery_notes": "Handed to recipient"},
+            format="json",
+        )
+        self.assertEqual(delivered_resp.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(delivered_resp.data["delivered_at"])
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.DELIVERED)
+
+        # Customer received delivery notifications
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.customer,
+                notification_type=Notification.Type.DELIVERY,
+            ).exists()
+        )

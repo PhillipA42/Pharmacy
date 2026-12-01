@@ -2,6 +2,9 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from notifications.models import Notification
+from notifications.services import notify_user
+
 from .models import Prescription, PrescriptionItem
 
 MAX_PRESCRIPTION_FILE_BYTES = 10 * 1024 * 1024
@@ -148,5 +151,13 @@ class PrescriptionReviewSerializer(serializers.Serializer):
                     for item in items_data
                 ]
             )
+
+        notify_user(
+            recipient=prescription.patient,
+            notification_type=Notification.Type.PRESCRIPTION,
+            title=f"Prescription {prescription.status.title()}",
+            message=f"Your prescription #{prescription.pk} has been {prescription.status.lower()}.",
+            metadata={"prescription_id": prescription.pk, "status": prescription.status},
+        )
 
         return prescription

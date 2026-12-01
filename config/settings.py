@@ -184,6 +184,7 @@ SPECTACULAR_SETTINGS = {
         "PrescriptionStatusEnum": "prescriptions.models.Prescription.Status",
         "OrderStatusEnum": "orders.models.Order.Status",
         "PaymentStatusEnum": "payments.models.Payment.Status",
+        "DeliveryStatusEnum": "deliveries.models.Delivery.Status",
     },
 }
 

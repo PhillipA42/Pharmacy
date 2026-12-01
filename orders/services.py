@@ -7,6 +7,8 @@ from django.utils import timezone
 from catalog.models import Medication
 from inventory.models import StockMovement
 from inventory.services import adjust_batch_stock, deduct_stock_fefo
+from notifications.models import Notification
+from notifications.services import notify_user
 from prescriptions.models import Prescription
 
 from .models import Order, OrderItem
@@ -141,6 +143,14 @@ def create_order(
     order.total_amount = total_amount
     order.stock_deducted = True
     order.save(update_fields=["total_amount", "stock_deducted", "updated_at"])
+
+    notify_user(
+        recipient=customer,
+        notification_type=Notification.Type.ORDER,
+        title="Order placed",
+        message=f"Your order {order.order_number} totaling {order.total_amount} has been placed.",
+        metadata={"order_id": order.id, "order_number": order.order_number},
+    )
     return order
 
 
@@ -171,6 +181,14 @@ def cancel_order(order_id: int, actor) -> Order:
 
     order.status = Order.Status.CANCELLED
     order.save(update_fields=["status", "stock_deducted", "updated_at"])
+
+    notify_user(
+        recipient=order.customer,
+        notification_type=Notification.Type.ORDER,
+        title="Order cancelled",
+        message=f"Order {order.order_number} has been cancelled.",
+        metadata={"order_id": order.id, "order_number": order.order_number},
+    )
     return order
 
 
@@ -190,4 +208,12 @@ def transition_order_status(order_id: int, new_status: str, actor) -> Order:
 
     order.status = new_status
     order.save(update_fields=["status", "updated_at"])
+
+    notify_user(
+        recipient=order.customer,
+        notification_type=Notification.Type.ORDER,
+        title=f"Order {new_status.replace('_', ' ').title()}",
+        message=f"Your order {order.order_number} is now {new_status}.",
+        metadata={"order_id": order.id, "order_number": order.order_number, "status": new_status},
+    )
     return order
