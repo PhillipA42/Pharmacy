@@ -1,0 +1,430 @@
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
+from django.db import transaction
+from django.db.models import Q, Sum
+from django.db.models.functions import Coalesce
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import generics, permissions, status
+from rest_framework.exceptions import NotFound
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from catalog.models import Category, Medication
+from orders.models import Customer, Order
+from orders.services import cancel_order, create_order
+from payments.models import Payment
+from pharmacies.models import Pharmacy
+from accounts.models import User
+from prescriptions.models import Prescription
+from prescriptions.serializers import PrescriptionSerializer
+
+from .serializers import (
+    OrderTrackingSerializer,
+    PublicOrderSerializer,
+    PublicPrescriptionUploadSerializer,
+    PublicStoreSerializer,
+    StoreOrderCreateSerializer,
+    StoreCategorySerializer,
+    StoreProductSerializer,
+)
+
+
+def get_public_pharmacy(slug, *, require_storefront=True):
+    filters = {"slug": slug, "status": Pharmacy.Status.ACTIVE}
+    if require_storefront:
+        filters["storefront_enabled"] = True
+    pharmacy = Pharmacy.objects.filter(**filters).first()
+    if pharmacy is None:
+        raise NotFound("This pharmacy storefront is unavailable.")
+    return pharmacy
+
+
+def product_queryset(pharmacy):
+    today = timezone.localdate()
+    return (
+        Medication.objects.filter(
+            pharmacy=pharmacy,
+            is_active=True,
+            category__is_active=True,
+        )
+        .annotate(
+            available_stock=Coalesce(
+                Sum(
+                    "stock_batches__quantity",
+                    filter=Q(
+                        stock_batches__is_active=True,
+                        stock_batches__expiry_date__gte=today,
+                        stock_batches__quantity__gt=0,
+                    ),
+                ),
+                0,
+            )
+        )
+        .select_related("category")
+    )
+
+
+class StorefrontView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+
+    def get(self, request, slug):
+        if request.user.role != User.Role.CUSTOMER:
+            return Response({"detail": "Only customer accounts can access customer prescriptions."}, status=status.HTTP_403_FORBIDDEN)
+        pharmacy = get_public_pharmacy(slug)
+        payload = {
+            "id": pharmacy.id,
+            "name": pharmacy.name,
+            "slug": pharmacy.slug,
+            "logo": pharmacy.logo,
+            "banner": pharmacy.storefront_banner,
+            "tagline": pharmacy.storefront_tagline,
+            "description": pharmacy.storefront_description,
+            "primary_color": pharmacy.storefront_primary_color,
+            "accent_color": pharmacy.storefront_accent_color,
+            "email": pharmacy.email,
+            "phone_number": pharmacy.phone_number,
+            "address": pharmacy.address,
+            "city": pharmacy.city,
+            "county": pharmacy.county,
+            "accepts_delivery": pharmacy.storefront_delivery_enabled,
+            "accepts_pickup": pharmacy.storefront_pickup_enabled,
+            "accepts_prescriptions": True,
+        }
+        return Response(PublicStoreSerializer(payload, context={"request": request}).data)
+
+
+class StoreProductListView(generics.ListAPIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+    serializer_class = StoreProductSerializer
+
+    def get_queryset(self):
+        pharmacy = get_public_pharmacy(self.kwargs["slug"])
+        queryset = product_queryset(pharmacy)
+        query = self.request.query_params.get("q", "").strip()
+        if query:
+            queryset = queryset.filter(
+                Q(name__icontains=query)
+                | Q(brand_name__icontains=query)
+                | Q(generic_name__icontains=query)
+                | Q(manufacturer__icontains=query)
+            )
+        category = self.request.query_params.get("category")
+        if category:
+            queryset = queryset.filter(category__slug=category)
+        rx_only = self.request.query_params.get("requires_prescription")
+        if rx_only in {"true", "false"}:
+            queryset = queryset.filter(requires_prescription=(rx_only == "true"))
+        if self.request.query_params.get("in_stock", "true").lower() != "false":
+            queryset = queryset.filter(available_stock__gt=0)
+        return queryset.order_by("name")
+
+
+class StoreProductDetailView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+
+    def get(self, request, slug, product_slug):
+        pharmacy = get_public_pharmacy(slug)
+        product = get_object_or_404(product_queryset(pharmacy), slug=product_slug)
+        return Response(StoreProductSerializer(product, context={"request": request}).data)
+
+
+class StoreCategoryListView(generics.ListAPIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+    serializer_class = StoreCategorySerializer
+
+    def get_queryset(self):
+        pharmacy = get_public_pharmacy(self.kwargs["slug"])
+        return Category.objects.filter(pharmacy=pharmacy, is_active=True).order_by("name")
+
+
+class StoreOrderCreateView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_checkout"
+
+    def post(self, request, slug):
+        if request.user.role != User.Role.CUSTOMER:
+            return Response({"detail": "Only customer accounts can submit prescriptions."}, status=status.HTTP_403_FORBIDDEN)
+        pharmacy = get_public_pharmacy(slug)
+        serializer = StoreOrderCreateSerializer(
+            data=request.data,
+            context={"request": request, "pharmacy": pharmacy},
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        items = []
+        for item in data["items"]:
+            product = Medication.objects.filter(
+                pk=item["medication"], pharmacy=pharmacy, is_active=True,
+                category__is_active=True,
+            ).first()
+            if product is None:
+                return Response(
+                    {"detail": "One or more products are not available in this pharmacy."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            items.append({"medication": product, "quantity": item["quantity"]})
+
+        with transaction.atomic():
+            if request.user.is_authenticated:
+                customer, _ = Customer.objects.get_or_create(
+                    pharmacy=pharmacy,
+                    account=request.user,
+                    defaults={
+                        "full_name": data["full_name"],
+                        "email": data["email"] or request.user.email,
+                        "phone_number": data["phone_number"],
+                        "address": data["delivery_address"],
+                    },
+                )
+                changed = []
+                for field, value in (
+                    ("full_name", data["full_name"]),
+                    ("email", data["email"] or request.user.email),
+                    ("phone_number", data["phone_number"]),
+                    ("address", data["delivery_address"]),
+                ):
+                    if getattr(customer, field) != value:
+                        setattr(customer, field, value)
+                        changed.append(field)
+                if changed:
+                    customer.save(update_fields=changed + ["updated_at"])
+            else:
+                customer = Customer.objects.create(
+                    pharmacy=pharmacy,
+                    full_name=data["full_name"],
+                    email=data["email"],
+                    phone_number=data["phone_number"],
+                    address=data["delivery_address"],
+                )
+
+            try:
+                order = create_order(
+                    pharmacy=pharmacy,
+                    served_by=None,
+                    items_data=items,
+                    customer=customer,
+                    sale_type=(
+                        Order.SaleType.DELIVERY
+                        if data["fulfillment"] == "DELIVERY"
+                        else Order.SaleType.COUNTER
+                    ),
+                    delivery_address=data["delivery_address"],
+                    delivery_phone=data["phone_number"],
+                    notes=data["notes"],
+                    prescription=data.get("prescription"),
+                )
+            except (ObjectDoesNotExist, DjangoValidationError) as exc:
+                transaction.set_rollback(True)
+                detail = exc.message_dict if hasattr(exc, "message_dict") else getattr(exc, "messages", [str(exc)])
+                return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+            payment = None
+            if order.total_amount > 0:
+                payment = Payment.objects.create(
+                    pharmacy=pharmacy,
+                    order=order,
+                    customer=customer,
+                    amount=order.total_amount,
+                    method=data["payment_method"],
+                    status=Payment.Status.PENDING,
+                    phone_number=data["phone_number"],
+                )
+
+        return Response(
+            PublicOrderSerializer(
+                {
+                    "order_number": order.order_number,
+                    "status": order.status,
+                    "fulfillment": "DELIVERY" if order.sale_type == Order.SaleType.DELIVERY else "PICKUP",
+                    "total_amount": order.total_amount,
+                    "payment_status": payment.status if payment else "NOT_REQUIRED",
+                    "tracking_token": order.customer_access_token,
+                    "created_at": order.created_at,
+                }
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class StoreOrderTrackView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+
+    def _order(self, slug, token):
+        pharmacy = Pharmacy.objects.filter(slug=slug).first()
+        if pharmacy is None:
+            raise NotFound("Order not found.")
+        return get_object_or_404(
+            Order.objects.select_related("pharmacy").prefetch_related(
+                "payments", "items__medication"
+            ),
+            pharmacy=pharmacy,
+            customer_access_token=token,
+        )
+
+    def get(self, request, slug, token):
+        order = self._order(slug, token)
+        payment = order.payments.order_by("-created_at").first()
+        payload = {
+            "pharmacy_name": order.pharmacy.name,
+            "order_number": order.order_number,
+            "status": order.status,
+            "fulfillment": "DELIVERY" if order.sale_type == Order.SaleType.DELIVERY else "PICKUP",
+            "total_amount": order.total_amount,
+            "payment_status": payment.status if payment else "",
+            "items": [
+                {
+                    "name": item.medication.name,
+                    "quantity": item.quantity,
+                    "unit_price": item.unit_price,
+                    "line_total": item.line_total,
+                }
+                for item in order.items.all()
+            ],
+            "created_at": order.created_at,
+            "updated_at": order.updated_at,
+        }
+        return Response(OrderTrackingSerializer(payload).data)
+
+    def post(self, request, slug, token):
+        order = self._order(slug, token)
+        if order.status != Order.Status.PENDING:
+            return Response(
+                {"detail": "Customer cancellation is only available before the pharmacy accepts the order."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            cancel_order(
+                order.id,
+                pharmacy=order.pharmacy,
+                actor=None,
+                customer_cancel=True,
+            )
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        order.refresh_from_db()
+        return self.get(request, slug, token)
+
+
+class StoreMyOrdersView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, slug):
+        if request.user.role != User.Role.CUSTOMER:
+            return Response({"detail": "Only customer accounts can view customer orders."}, status=status.HTTP_403_FORBIDDEN)
+        pharmacy = Pharmacy.objects.filter(slug=slug).first()
+        if pharmacy is None:
+            raise NotFound("This pharmacy was not found.")
+        orders = (
+            Order.objects.filter(pharmacy=pharmacy, customer__account=request.user)
+            .select_related("pharmacy")
+            .prefetch_related("payments", "items__medication")
+        )
+        payload = []
+        for order in orders:
+            payment = order.payments.order_by("-created_at").first()
+            payload.append({
+                "pharmacy_name": pharmacy.name,
+                "order_number": order.order_number,
+                "status": order.status,
+                "fulfillment": "DELIVERY" if order.sale_type == Order.SaleType.DELIVERY else "PICKUP",
+                "total_amount": order.total_amount,
+                "payment_status": payment.status if payment else "",
+                "items": [
+                    {
+                        "name": item.medication.name,
+                        "quantity": item.quantity,
+                        "unit_price": item.unit_price,
+                        "line_total": item.line_total,
+                    }
+                    for item in order.items.all()
+                ],
+                "created_at": order.created_at,
+                "updated_at": order.updated_at,
+            })
+        return Response(OrderTrackingSerializer(payload, many=True).data)
+
+
+class StoreMyOrderCancelView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, slug, order_id):
+        if request.user.role != User.Role.CUSTOMER:
+            return Response({"detail": "Only customer accounts can cancel customer orders."}, status=status.HTTP_403_FORBIDDEN)
+        pharmacy = Pharmacy.objects.filter(slug=slug).first()
+        if pharmacy is None:
+            raise NotFound("Order not found.")
+        order = get_object_or_404(
+            Order.objects.filter(customer__account=request.user, pharmacy=pharmacy),
+            pk=order_id,
+        )
+        if order.status != Order.Status.PENDING:
+            return Response(
+                {"detail": "Customer cancellation is only available before the pharmacy accepts the order."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            cancel_order(
+                order.id,
+                pharmacy=pharmacy,
+                actor=request.user,
+                customer_cancel=True,
+            )
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"order_number": order.order_number, "status": Order.Status.CANCELLED})
+
+
+class StorePrescriptionView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request, slug):
+        pharmacy = get_public_pharmacy(slug)
+        prescriptions = Prescription.objects.filter(
+            pharmacy=pharmacy, patient__account=request.user
+        ).select_related("patient").prefetch_related("items__medication")
+        return Response(
+            PrescriptionSerializer(
+                prescriptions,
+                many=True,
+                context={"request": request},
+            ).data
+        )
+
+    def post(self, request, slug):
+        pharmacy = get_public_pharmacy(slug)
+        serializer = PublicPrescriptionUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        customer, _ = Customer.objects.get_or_create(
+            pharmacy=pharmacy,
+            account=request.user,
+            defaults={
+                "full_name": request.user.get_full_name() or request.user.email,
+                "email": request.user.email,
+                "phone_number": request.user.phone_number,
+            },
+        )
+        prescription = Prescription.objects.create(
+            pharmacy=pharmacy,
+            patient=customer,
+            submitted_by=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            PrescriptionSerializer(prescription, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )

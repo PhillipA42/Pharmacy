@@ -1,4 +1,6 @@
 venv
 .env
+/backend/media/
+/backend/private_media/
 __pycache__/
 *.py[cod]

@@ -1,0 +1,156 @@
+from decimal import Decimal
+
+from django.db.models import F, Max, Sum
+from django.utils import timezone
+
+from deliveries.models import Delivery
+from inventory.models import PurchaseOrder, StockBatch, StockMovement, Supplier
+from orders.models import Customer, Order
+from payments.models import Payment
+from prescriptions.models import Prescription
+
+from .models import Pharmacy, PharmacyStaff
+
+
+def pharmacy_usage(pharmacy: Pharmacy) -> dict:
+    """Return an operational usage snapshot for one workspace."""
+    today = timezone.localdate()
+    paid = Payment.objects.filter(
+        pharmacy=pharmacy,
+        status=Payment.Status.COMPLETED,
+    )
+    latest_values = [
+        pharmacy.updated_at,
+        Order.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+        Payment.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+        PurchaseOrder.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+        Delivery.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+        Prescription.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+        StockMovement.objects.filter(pharmacy=pharmacy).aggregate(value=Max("created_at"))["value"],
+        PharmacyStaff.objects.filter(pharmacy=pharmacy).aggregate(value=Max("updated_at"))["value"],
+    ]
+    last_activity = max((value for value in latest_values if value is not None), default=None)
+
+    return {
+        "pharmacy_id": pharmacy.id,
+        "pharmacy_name": pharmacy.name,
+        "status": pharmacy.status,
+        "created_at": pharmacy.created_at,
+        "staff_count": PharmacyStaff.objects.filter(pharmacy=pharmacy).count(),
+        "active_staff_count": PharmacyStaff.objects.filter(
+            pharmacy=pharmacy, is_active=True
+        ).count(),
+        "customer_count": Customer.objects.filter(pharmacy=pharmacy).count(),
+        "active_customer_count": Customer.objects.filter(
+            pharmacy=pharmacy, is_active=True
+        ).count(),
+        "medication_count": pharmacy.medications.count(),
+        "stock_batch_count": StockBatch.objects.filter(pharmacy=pharmacy).count(),
+        "available_stock_units": StockBatch.objects.filter(
+                pharmacy=pharmacy,
+                is_active=True,
+                expiry_date__gte=today,
+            ).aggregate(total=Sum("quantity"))["total"] or 0,
+        "supplier_count": Supplier.objects.filter(pharmacy=pharmacy).count(),
+        "purchase_order_count": PurchaseOrder.objects.filter(pharmacy=pharmacy).count(),
+        "sales_count": Order.objects.filter(pharmacy=pharmacy).count(),
+        "payment_count": Payment.objects.filter(pharmacy=pharmacy).count(),
+        "completed_payment_count": paid.count(),
+        "gross_revenue": paid.aggregate(total=Sum("amount"))["total"] or Decimal("0.00"),
+        "prescription_count": Prescription.objects.filter(pharmacy=pharmacy).count(),
+        "delivery_count": Delivery.objects.filter(pharmacy=pharmacy).count(),
+        "last_activity_at": last_activity,
+    }
+
+
+def pharmacy_activity(pharmacy: Pharmacy, limit: int = 20) -> list[dict]:
+    """Return recent workspace record changes without exposing customer clinical details."""
+    events = []
+
+    def add_rows(queryset, event_type, describe):
+        for row in queryset[:limit]:
+            timestamp = row["timestamp"]
+            if timestamp is not None:
+                events.append(
+                    {
+                        "timestamp": timestamp,
+                        "event_type": event_type,
+                        "description": describe(row),
+                        "actor_email": row.get("actor_email") or "",
+                        "reference": row.get("reference") or "",
+                    }
+                )
+
+    add_rows(
+        Order.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "status", reference=F("order_number"), actor_email=F("served_by__email")),
+        "SALE",
+        lambda row: f"Sale {row['reference']} is {row['status'].lower().replace('_', ' ')}.",
+    )
+    add_rows(
+        Payment.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "status", reference=F("transaction_reference"), actor_email=F("recorded_by__email")),
+        "PAYMENT",
+        lambda row: f"Payment {row['reference']} is {row['status'].lower()}.",
+    )
+    add_rows(
+        PurchaseOrder.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "status", reference=F("po_number"), actor_email=F("received_by__email")),
+        "PURCHASE_ORDER",
+        lambda row: f"Purchase order {row['reference']} is {row['status'].lower()}.",
+    )
+    add_rows(
+        Delivery.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "status", reference=F("tracking_code"), actor_email=F("driver__email")),
+        "DELIVERY",
+        lambda row: f"Delivery {row['reference']} is {row['status'].lower().replace('_', ' ')}.",
+    )
+    add_rows(
+        Prescription.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "status", reference=F("id"), actor_email=F("reviewed_by__email")),
+        "PRESCRIPTION",
+        lambda row: f"Prescription {row['reference']} is {row['status'].lower()}.",
+    )
+    add_rows(
+        StockMovement.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("created_at"))
+        .order_by("-created_at")
+        .values("timestamp", "movement_type", reference=F("batch__batch_number"), actor_email=F("performed_by__email")),
+        "STOCK",
+        lambda row: f"Stock movement {row['movement_type'].lower()} was recorded for batch {row['reference']}.",
+    )
+    add_rows(
+        PharmacyStaff.objects.filter(pharmacy=pharmacy)
+        .annotate(timestamp=F("updated_at"))
+        .order_by("-timestamp")
+        .values("timestamp", "role", "is_active", reference=F("user__email")),
+        "STAFF",
+        lambda row: (
+            f"Staff membership for {row['reference']} is "
+            f"{'active' if row['is_active'] else 'inactive'} as {row['role'].lower().replace('_', ' ')}."
+        ),
+    )
+
+    events.append(
+        {
+            "timestamp": pharmacy.updated_at,
+            "event_type": "WORKSPACE",
+            "description": f"Workspace is {pharmacy.status.lower()}.",
+            "actor_email": getattr(pharmacy.created_by, "email", "") or "",
+            "reference": pharmacy.slug,
+        }
+    )
+
+    events.sort(key=lambda event: event["timestamp"], reverse=True)
+    return events[:limit]
+
