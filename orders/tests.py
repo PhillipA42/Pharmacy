@@ -12,6 +12,7 @@ from rest_framework.test import APITestCase
 
 from catalog.models import Category, Medication
 from inventory.models import StockBatch
+from pharmacies.models import Pharmacy
 from prescriptions.models import Prescription, PrescriptionItem
 
 from .models import Order
@@ -28,8 +29,16 @@ class OrderApiTests(APITestCase):
         TEMP_MEDIA_DIR.cleanup()
 
     def setUp(self):
-        self.category = Category.objects.create(name="General")
+        self.pharmacy = Pharmacy.objects.create(
+            name="Test Pharmacy",
+            license_number="PPB-ORD-1",
+            phone_number="+254700000001",
+            address="Test Rd",
+            city="Nairobi",
+        )
+        self.category = Category.objects.create(pharmacy=self.pharmacy, name="General")
         self.otc_med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Paracetamol",
             sku="PCM-500",
@@ -37,6 +46,7 @@ class OrderApiTests(APITestCase):
             requires_prescription=False,
         )
         self.rx_med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Amoxicillin",
             sku="AMX-500",

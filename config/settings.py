@@ -191,6 +191,8 @@ SPECTACULAR_SETTINGS = {
         "DeliveryStatusEnum": "deliveries.models.Delivery.Status",
         "PharmacyStatusEnum": "pharmacies.models.Pharmacy.Status",
         "PharmacyStaffRoleEnum": "pharmacies.models.PharmacyStaff.Role",
+        "WorkspaceAssignableStaffRoleEnum": "pharmacies.serializers.STAFF_ASSIGNABLE_ROLES",
+        "PurchaseOrderStatusEnum": "inventory.models.PurchaseOrder.Status",
         "UserRoleEnum": "accounts.models.User.Role",
         "ApprovalDecisionEnum": [("APPROVED", "Approved"), ("REJECTED", "Rejected")],
     },

@@ -12,6 +12,7 @@ from inventory.models import StockBatch
 from notifications.models import Notification
 from orders.models import Order
 from orders.services import create_order, transition_order_status
+from pharmacies.models import Pharmacy
 
 from .models import Delivery
 
@@ -20,8 +21,16 @@ User = get_user_model()
 
 class DeliveryApiTests(APITestCase):
     def setUp(self):
-        self.category = Category.objects.create(name="First Aid")
+        self.pharmacy = Pharmacy.objects.create(
+            name="Test Pharmacy",
+            license_number="PPB-DEL-1",
+            phone_number="+254700000001",
+            address="Test Rd",
+            city="Nairobi",
+        )
+        self.category = Category.objects.create(pharmacy=self.pharmacy, name="First Aid")
         self.med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Antiseptic",
             sku="ANT-200",

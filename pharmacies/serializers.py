@@ -178,3 +178,61 @@ class PlatformAnalyticsSerializer(serializers.Serializer):
     deactivated_pharmacies = serializers.IntegerField()
     total_users = serializers.IntegerField()
     total_workspace_staff = serializers.IntegerField()
+
+
+STAFF_ASSIGNABLE_ROLES = [
+    (PharmacyStaff.Role.PHARMACIST, "Pharmacist"),
+    (PharmacyStaff.Role.CASHIER, "Cashier"),
+    (PharmacyStaff.Role.INVENTORY_MANAGER, "Inventory Manager"),
+    (PharmacyStaff.Role.ASSISTANT, "Pharmacy Assistant"),
+]
+
+
+class PharmacyStaffSerializer(serializers.ModelSerializer):
+    """Read serializer for staff members within a pharmacy workspace."""
+
+    email = serializers.EmailField(source="user.email", read_only=True)
+    first_name = serializers.CharField(source="user.first_name", read_only=True)
+    last_name = serializers.CharField(source="user.last_name", read_only=True)
+    phone_number = serializers.CharField(source="user.phone_number", read_only=True)
+
+    class Meta:
+        model = PharmacyStaff
+        fields = (
+            "id",
+            "pharmacy",
+            "user",
+            "email",
+            "first_name",
+            "last_name",
+            "phone_number",
+            "role",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class PharmacyStaffCreateSerializer(serializers.Serializer):
+    """Serializer for a pharmacy owner adding staff to their workspace."""
+
+    email = serializers.EmailField()
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=True,
+        validators=[validate_password],
+        style={"input_type": "password"},
+    )
+    first_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    phone_number = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    role = serializers.ChoiceField(choices=STAFF_ASSIGNABLE_ROLES)
+
+
+class PharmacyStaffUpdateSerializer(serializers.Serializer):
+    """Serializer for a pharmacy owner updating a staff member's role or status."""
+
+    role = serializers.ChoiceField(choices=STAFF_ASSIGNABLE_ROLES, required=False)
+    is_active = serializers.BooleanField(required=False)

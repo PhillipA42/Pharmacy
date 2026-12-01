@@ -11,6 +11,7 @@ from catalog.models import Category, Medication
 from inventory.models import StockBatch
 from orders.models import Order
 from orders.services import create_order
+from pharmacies.models import Pharmacy
 
 from .models import Payment
 
@@ -19,8 +20,16 @@ User = get_user_model()
 
 class PaymentApiTests(APITestCase):
     def setUp(self):
-        self.category = Category.objects.create(name="Vitamins")
+        self.pharmacy = Pharmacy.objects.create(
+            name="Test Pharmacy",
+            license_number="PPB-PAY-1",
+            phone_number="+254700000001",
+            address="Test Rd",
+            city="Nairobi",
+        )
+        self.category = Category.objects.create(pharmacy=self.pharmacy, name="Vitamins")
         self.med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Vitamin C",
             sku="VITC-1000",

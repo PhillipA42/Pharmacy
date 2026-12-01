@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from catalog.models import Category, Medication
+from pharmacies.models import Pharmacy
 
 from .models import Prescription
 
@@ -26,8 +27,16 @@ class PrescriptionApiTests(APITestCase):
         TEMP_MEDIA_DIR.cleanup()
 
     def setUp(self):
-        self.category = Category.objects.create(name="Antibiotics")
+        self.pharmacy = Pharmacy.objects.create(
+            name="Test Pharmacy",
+            license_number="PPB-RX-1",
+            phone_number="+254700000001",
+            address="Test Rd",
+            city="Nairobi",
+        )
+        self.category = Category.objects.create(pharmacy=self.pharmacy, name="Antibiotics")
         self.med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Amoxicillin",
             sku="AMX-500",

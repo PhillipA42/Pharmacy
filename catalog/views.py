@@ -1,22 +1,28 @@
 from django.db.models import Q
 from rest_framework import viewsets
 
-from accounts.permissions import IsPharmacistOrAdminOrReadOnly, is_pharmacist_or_admin
 from config.utils import parse_bool_param
+from pharmacies.mixins import TenantScopedViewSetMixin
+from pharmacies.permissions import IsWorkspaceCatalogAccess
 
 from .models import Category, Medication
 from .serializers import CategorySerializer, MedicationSerializer
 
 
-class CategoryViewSet(viewsets.ModelViewSet):
-    """Browse categories publicly; create/edit/delete restricted to pharmacists and admins."""
+class CategoryViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
+    """Manage medication categories strictly within the active pharmacy workspace."""
 
+    queryset = Category.objects.all()
     serializer_class = CategorySerializer
-    permission_classes = [IsPharmacistOrAdminOrReadOnly]
+    permission_classes = [IsWorkspaceCatalogAccess]
 
     def get_queryset(self):
-        queryset = Category.objects.all()
-        if not is_pharmacist_or_admin(self.request.user):
+        queryset = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return queryset
+
+        membership = self.request.pharmacy_membership
+        if membership.role not in IsWorkspaceCatalogAccess.write_roles:
             queryset = queryset.filter(is_active=True)
 
         search = self.request.query_params.get("q")
@@ -27,15 +33,20 @@ class CategoryViewSet(viewsets.ModelViewSet):
         return queryset
 
 
-class MedicationViewSet(viewsets.ModelViewSet):
-    """Browse medications publicly; create/edit/delete restricted to pharmacists and admins."""
+class MedicationViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
+    """Manage medications strictly within the active pharmacy workspace."""
 
+    queryset = Medication.objects.all()
     serializer_class = MedicationSerializer
-    permission_classes = [IsPharmacistOrAdminOrReadOnly]
+    permission_classes = [IsWorkspaceCatalogAccess]
 
     def get_queryset(self):
-        queryset = Medication.objects.select_related("category")
-        if not is_pharmacist_or_admin(self.request.user):
+        queryset = super().get_queryset().select_related("category")
+        if getattr(self, "swagger_fake_view", False):
+            return queryset
+
+        membership = self.request.pharmacy_membership
+        if membership.role not in IsWorkspaceCatalogAccess.write_roles:
             queryset = queryset.filter(is_active=True, category__is_active=True)
         else:
             is_active = parse_bool_param(self.request.query_params.get("is_active"))
@@ -63,6 +74,7 @@ class MedicationViewSet(viewsets.ModelViewSet):
         if search:
             queryset = queryset.filter(
                 Q(name__icontains=search)
+                | Q(brand_name__icontains=search)
                 | Q(generic_name__icontains=search)
                 | Q(sku__icontains=search)
                 | Q(manufacturer__icontains=search)

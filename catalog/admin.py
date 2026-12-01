@@ -5,9 +5,9 @@ from .models import Category, Medication
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "is_active", "created_at")
-    list_filter = ("is_active",)
-    search_fields = ("name", "description")
+    list_display = ("name", "pharmacy", "slug", "is_active", "created_at")
+    list_filter = ("pharmacy", "is_active")
+    search_fields = ("name", "description", "pharmacy__name")
     prepopulated_fields = {"slug": ("name",)}
 
 
@@ -15,15 +15,17 @@ class CategoryAdmin(admin.ModelAdmin):
 class MedicationAdmin(admin.ModelAdmin):
     list_display = (
         "name",
+        "pharmacy",
         "generic_name",
         "category",
         "sku",
         "dosage_form",
         "strength",
+        "pack_size",
         "unit_price",
         "requires_prescription",
         "is_active",
     )
-    list_filter = ("category", "dosage_form", "requires_prescription", "is_active")
-    search_fields = ("name", "generic_name", "sku", "manufacturer")
+    list_filter = ("pharmacy", "category", "dosage_form", "requires_prescription", "is_active")
+    search_fields = ("name", "brand_name", "generic_name", "sku", "manufacturer", "pharmacy__name")
     prepopulated_fields = {"slug": ("name",)}

@@ -9,12 +9,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import IsPlatformAdmin
+from config.utils import parse_bool_param
 
+from .mixins import TenantScopedViewSetMixin
 from .models import Pharmacy, PharmacyStaff
 from .permissions import IsWorkspaceMember, IsWorkspaceOwner
 from .serializers import (
     AssignOwnerSerializer,
     PharmacySerializer,
+    PharmacyStaffCreateSerializer,
+    PharmacyStaffSerializer,
+    PharmacyStaffUpdateSerializer,
     PharmacyStatusReasonSerializer,
     PlatformAnalyticsSerializer,
     PlatformPharmacyCreateSerializer,
@@ -22,7 +27,13 @@ from .serializers import (
     WorkspaceMembershipSerializer,
     WorkspaceProfileUpdateSerializer,
 )
-from .services import assign_pharmacy_owner, provision_pharmacy, set_pharmacy_status
+from .services import (
+    add_workspace_staff,
+    assign_pharmacy_owner,
+    provision_pharmacy,
+    set_pharmacy_status,
+    update_workspace_staff,
+)
 from .tenant import resolve_workspace_membership
 
 User = get_user_model()
@@ -246,3 +257,87 @@ class CurrentWorkspaceView(generics.RetrieveUpdateAPIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(PharmacySerializer(instance, context={"request": request}).data)
+
+
+class WorkspaceStaffViewSet(
+    TenantScopedViewSetMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Manage staff members and roles within the active pharmacy workspace (owner only)."""
+
+    queryset = PharmacyStaff.objects.all()
+    permission_classes = [IsWorkspaceOwner]
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return PharmacyStaffCreateSerializer
+        if self.action in {"update", "partial_update"}:
+            return PharmacyStaffUpdateSerializer
+        return PharmacyStaffSerializer
+
+    def get_queryset(self):
+        queryset = super().get_queryset().select_related("user", "pharmacy")
+        if getattr(self, "swagger_fake_view", False):
+            return queryset
+
+        role = self.request.query_params.get("role")
+        if role:
+            queryset = queryset.filter(role=role.upper())
+
+        is_active = parse_bool_param(self.request.query_params.get("is_active"))
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active)
+
+        search = self.request.query_params.get("q")
+        if search:
+            queryset = queryset.filter(
+                Q(user__email__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+            )
+        return queryset.order_by("role", "user__email")
+
+    @extend_schema(request=PharmacyStaffCreateSerializer, responses=PharmacyStaffSerializer)
+    def create(self, request, *args, **kwargs):
+        serializer = PharmacyStaffCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        pharmacy = self.get_current_pharmacy()
+
+        try:
+            membership = add_workspace_staff(
+                pharmacy=pharmacy,
+                **serializer.validated_data,
+            )
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, "message_dict") else exc.messages
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            PharmacyStaffSerializer(membership).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(request=PharmacyStaffUpdateSerializer, responses=PharmacyStaffSerializer)
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = PharmacyStaffUpdateSerializer(
+            data=request.data,
+            partial=kwargs.get("partial", False),
+        )
+        serializer.is_valid(raise_exception=True)
+        pharmacy = self.get_current_pharmacy()
+
+        try:
+            updated = update_workspace_staff(
+                instance.id,
+                pharmacy=pharmacy,
+                **serializer.validated_data,
+            )
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(PharmacyStaffSerializer(updated).data, status=status.HTTP_200_OK)

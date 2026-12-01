@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from catalog.models import Category, Medication
+from pharmacies.models import Pharmacy
 
 from .models import StockBatch, StockMovement
 from .services import deduct_stock_fefo, get_available_stock
@@ -18,8 +19,16 @@ User = get_user_model()
 
 class InventoryTests(APITestCase):
     def setUp(self):
-        self.category = Category.objects.create(name="Pain Relief")
+        self.pharmacy = Pharmacy.objects.create(
+            name="Test Pharmacy",
+            license_number="PPB-INV-1",
+            phone_number="+254700000001",
+            address="Test Rd",
+            city="Nairobi",
+        )
+        self.category = Category.objects.create(pharmacy=self.pharmacy, name="Pain Relief")
         self.med = Medication.objects.create(
+            pharmacy=self.pharmacy,
             category=self.category,
             name="Ibuprofen",
             sku="IBU-400",

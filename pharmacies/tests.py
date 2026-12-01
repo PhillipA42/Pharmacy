@@ -221,3 +221,92 @@ class PharmacySaaSWorkspaceTests(APITestCase):
             HTTP_X_PHARMACY_ID=str(pharmacy_a.id),
         )
         self.assertEqual(restored.status_code, status.HTTP_200_OK)
+
+    def test_workspace_owner_staff_management_and_cross_tenant_isolation(self):
+        owner_a = User.objects.create_user(
+            email="ownera2@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+        pharmacy_a = Pharmacy.objects.create(
+            name="Sunrise Pharmacy",
+            owner=owner_a,
+            license_number="PPB-SUN-1",
+            phone_number="+254700000111",
+            address="Ngong Rd",
+            city="Nairobi",
+            created_by=self.platform_admin,
+        )
+        owner_membership = PharmacyStaff.objects.create(
+            pharmacy=pharmacy_a, user=owner_a, role=PharmacyStaff.Role.OWNER
+        )
+        pharmacy_b = Pharmacy.objects.create(
+            name="Moonlight Pharmacy",
+            owner=self.other_user,
+            license_number="PPB-MOON-1",
+            phone_number="+254700000222",
+            address="Kenyatta Ave",
+            city="Nakuru",
+            created_by=self.platform_admin,
+        )
+        staff_b = PharmacyStaff.objects.create(
+            pharmacy=pharmacy_b,
+            user=self.other_user,
+            role=PharmacyStaff.Role.OWNER,
+        )
+
+        # Owner A adds a new cashier (creates WORKSPACE_USER + PharmacyStaff)
+        self.client.force_authenticate(user=owner_a)
+        add_resp = self.client.post(
+            reverse("pharmacies:workspace-staff-list"),
+            {
+                "email": "cashier@sunrise.co.ke",
+                "password": "StrongPassword123!",
+                "first_name": "Peter",
+                "last_name": "Otieno",
+                "role": PharmacyStaff.Role.CASHIER,
+            },
+            format="json",
+        )
+        self.assertEqual(add_resp.status_code, status.HTTP_201_CREATED)
+        staff_id = add_resp.data["id"]
+
+        # Owner A updates staff role and active status
+        patch_resp = self.client.patch(
+            reverse("pharmacies:workspace-staff-detail", args=[staff_id]),
+            {"role": PharmacyStaff.Role.INVENTORY_MANAGER},
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data["role"], PharmacyStaff.Role.INVENTORY_MANAGER)
+
+        # Owner A cannot deactivate their own OWNER membership
+        owner_patch = self.client.patch(
+            reverse("pharmacies:workspace-staff-detail", args=[owner_membership.id]),
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(owner_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Owner A cannot add platform admin as staff
+        admin_staff = self.client.post(
+            reverse("pharmacies:workspace-staff-list"),
+            {
+                "email": self.platform_admin.email,
+                "role": PharmacyStaff.Role.PHARMACIST,
+            },
+            format="json",
+        )
+        self.assertEqual(admin_staff.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Owner A cannot access Pharmacy B staff by ID
+        cross_get = self.client.get(
+            reverse("pharmacies:workspace-staff-detail", args=[staff_b.id])
+        )
+        self.assertEqual(cross_get.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Non-owner staff cannot manage workspace staff
+        staff_user = User.objects.get(email="cashier@sunrise.co.ke")
+        self.client.force_authenticate(user=staff_user)
+        forbidden = self.client.get(reverse("pharmacies:workspace-staff-list"))
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)

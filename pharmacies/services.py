@@ -130,3 +130,110 @@ def set_pharmacy_status(
             metadata={"pharmacy_id": pharmacy.id, "status": new_status},
         )
     return pharmacy
+
+
+NON_OWNER_STAFF_ROLES = {
+    PharmacyStaff.Role.PHARMACIST,
+    PharmacyStaff.Role.CASHIER,
+    PharmacyStaff.Role.INVENTORY_MANAGER,
+    PharmacyStaff.Role.ASSISTANT,
+}
+
+
+@transaction.atomic
+def add_workspace_staff(
+    *,
+    pharmacy: Pharmacy,
+    email: str,
+    role: str,
+    password: str | None = None,
+    first_name: str = "",
+    last_name: str = "",
+    phone_number: str = "",
+) -> PharmacyStaff:
+    """Add an existing user or provision a new user as staff in a pharmacy workspace."""
+    if role not in NON_OWNER_STAFF_ROLES:
+        raise ValidationError(
+            "Staff role must be PHARMACIST, CASHIER, INVENTORY_MANAGER, or ASSISTANT."
+        )
+
+    user = User.objects.filter(email__iexact=email).first()
+    if user is None:
+        if not password:
+            raise ValidationError(
+                {"password": "Password is required when creating a new staff account."}
+            )
+        user = User.objects.create_user(
+            email=email,
+            password=password,
+            first_name=first_name,
+            last_name=last_name,
+            phone_number=phone_number,
+            role=User.Role.WORKSPACE_USER,
+        )
+    else:
+        if is_platform_admin(user):
+            raise ValidationError(
+                "A platform administrator cannot be added as pharmacy staff."
+            )
+
+    existing = PharmacyStaff.objects.filter(pharmacy=pharmacy, user=user).first()
+    if existing:
+        if existing.role == PharmacyStaff.Role.OWNER:
+            raise ValidationError("Cannot overwrite the pharmacy owner's role via staff management.")
+        if existing.is_active:
+            raise ValidationError("This user is already an active staff member in this pharmacy.")
+        existing.role = role
+        existing.is_active = True
+        existing.save(update_fields=["role", "is_active", "updated_at"])
+        membership = existing
+    else:
+        membership = PharmacyStaff.objects.create(
+            pharmacy=pharmacy,
+            user=user,
+            role=role,
+            is_active=True,
+        )
+
+    notify_user(
+        recipient=user,
+        notification_type=Notification.Type.SYSTEM,
+        title="Added to pharmacy workspace",
+        message=f"You have been added to '{pharmacy.name}' as {membership.get_role_display()}.",
+        metadata={"pharmacy_id": pharmacy.id, "role": membership.role},
+    )
+    return membership
+
+
+@transaction.atomic
+def update_workspace_staff(
+    membership_id: int,
+    *,
+    pharmacy: Pharmacy,
+    role: str | None = None,
+    is_active: bool | None = None,
+) -> PharmacyStaff:
+    """Update a workspace staff member's role or active status."""
+    membership = (
+        PharmacyStaff.objects.select_for_update()
+        .select_related("user")
+        .get(pk=membership_id, pharmacy=pharmacy)
+    )
+    if membership.role == PharmacyStaff.Role.OWNER:
+        raise ValidationError("The pharmacy owner's membership cannot be modified or deactivated here.")
+
+    update_fields = ["updated_at"]
+    if role is not None:
+        if role not in NON_OWNER_STAFF_ROLES:
+            raise ValidationError(
+                "Staff role must be PHARMACIST, CASHIER, INVENTORY_MANAGER, or ASSISTANT."
+            )
+        membership.role = role
+        update_fields.append("role")
+
+    if is_active is not None:
+        membership.is_active = is_active
+        update_fields.append("is_active")
+
+    membership.save(update_fields=update_fields)
+    return membership
