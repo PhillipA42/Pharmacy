@@ -1,0 +1,22 @@
+
+# Core Backend Framework
+Django>=5.2,<6.0
+djangorestframework>=3.16
+mysqlclient>=2.2.0
+
+# Authentication and Security
+djangorestframework-simplejwt>=5.5
+django-cors-headers>=4.9
+python-decouple>=3.8
+
+# API Documentation
+drf-spectacular>=0.28
+
+# Image and File Processing
+Pillow>=11.0
+
+# Production Server
+gunicorn>=23.0
+
+# Environment and Database Utilities
+django-environ>=0.12

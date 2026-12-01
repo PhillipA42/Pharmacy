@@ -1,0 +1,152 @@
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import serializers
+
+from .models import Prescription, PrescriptionItem
+
+MAX_PRESCRIPTION_FILE_BYTES = 10 * 1024 * 1024
+
+
+class PrescriptionItemSerializer(serializers.ModelSerializer):
+    """Serializer for medications linked to a prescription."""
+
+    medication_name = serializers.CharField(source="medication.name", read_only=True)
+    medication_sku = serializers.CharField(source="medication.sku", read_only=True)
+
+    class Meta:
+        model = PrescriptionItem
+        fields = (
+            "id",
+            "medication",
+            "medication_name",
+            "medication_sku",
+            "prescribed_quantity",
+            "dosage_instructions",
+        )
+        read_only_fields = ("id", "medication_name", "medication_sku")
+
+
+class PrescriptionSerializer(serializers.ModelSerializer):
+    """Serializer for uploading and viewing prescriptions."""
+
+    patient_email = serializers.EmailField(source="patient.email", read_only=True)
+    reviewed_by_email = serializers.EmailField(
+        source="reviewed_by.email", read_only=True, allow_null=True
+    )
+    items = PrescriptionItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Prescription
+        fields = (
+            "id",
+            "patient",
+            "patient_email",
+            "document",
+            "doctor_name",
+            "clinic_name",
+            "notes",
+            "status",
+            "reviewed_by",
+            "reviewed_by_email",
+            "reviewed_at",
+            "review_notes",
+            "valid_until",
+            "items",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = (
+            "id",
+            "patient",
+            "patient_email",
+            "status",
+            "reviewed_by",
+            "reviewed_by_email",
+            "reviewed_at",
+            "review_notes",
+            "valid_until",
+            "items",
+            "created_at",
+            "updated_at",
+        )
+
+    def validate_document(self, value):
+        if value.size > MAX_PRESCRIPTION_FILE_BYTES:
+            raise serializers.ValidationError(
+                "Prescription file size must not exceed 10 MB."
+            )
+        return value
+
+
+class PrescriptionReviewSerializer(serializers.Serializer):
+    """Serializer for pharmacist approval or rejection of a prescription."""
+
+    status = serializers.ChoiceField(
+        choices=[
+            (Prescription.Status.APPROVED, "Approved"),
+            (Prescription.Status.REJECTED, "Rejected"),
+        ]
+    )
+    review_notes = serializers.CharField(required=False, allow_blank=True, default="")
+    valid_until = serializers.DateField(required=False, allow_null=True)
+    items = PrescriptionItemSerializer(many=True, required=False)
+
+    def validate(self, attrs):
+        review_status = attrs["status"]
+        review_notes = attrs.get("review_notes", "").strip()
+        valid_until = attrs.get("valid_until")
+        items = attrs.get("items")
+
+        if review_status == Prescription.Status.REJECTED and not review_notes:
+            raise serializers.ValidationError(
+                {"review_notes": "A rejection reason is required when rejecting."}
+            )
+
+        if valid_until and valid_until < timezone.localdate():
+            raise serializers.ValidationError(
+                {"valid_until": "valid_until cannot be in the past."}
+            )
+
+        if items is not None:
+            med_ids = [item["medication"].id for item in items]
+            if len(med_ids) != len(set(med_ids)):
+                raise serializers.ValidationError(
+                    {"items": "Duplicate medications are not allowed in items."}
+                )
+
+        return attrs
+
+    @transaction.atomic
+    def apply_review(self, prescription: Prescription, reviewer) -> Prescription:
+        prescription.status = self.validated_data["status"]
+        prescription.review_notes = self.validated_data.get("review_notes", "")
+        prescription.valid_until = self.validated_data.get("valid_until")
+        prescription.reviewed_by = reviewer
+        prescription.reviewed_at = timezone.now()
+        prescription.save(
+            update_fields=[
+                "status",
+                "review_notes",
+                "valid_until",
+                "reviewed_by",
+                "reviewed_at",
+                "updated_at",
+            ]
+        )
+
+        items_data = self.validated_data.get("items")
+        if items_data is not None:
+            prescription.items.all().delete()
+            PrescriptionItem.objects.bulk_create(
+                [
+                    PrescriptionItem(
+                        prescription=prescription,
+                        medication=item["medication"],
+                        prescribed_quantity=item["prescribed_quantity"],
+                        dosage_instructions=item.get("dosage_instructions", ""),
+                    )
+                    for item in items_data
+                ]
+            )
+
+        return prescription
