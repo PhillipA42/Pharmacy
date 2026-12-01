@@ -97,13 +97,14 @@ def create_delivery(
             message=f"You have been assigned delivery {delivery.tracking_code} for order {order.order_number}.",
             metadata={"delivery_id": delivery.id, "order_id": order.id},
         )
-        notify_user(
-            recipient=order.customer,
-            notification_type=Notification.Type.DELIVERY,
-            title="Courier assigned",
-            message=f"A courier has been assigned to your order {order.order_number} ({delivery.tracking_code}).",
-            metadata={"delivery_id": delivery.id, "order_id": order.id},
-        )
+        if isinstance(order.customer, User):
+            notify_user(
+                recipient=order.customer,
+                notification_type=Notification.Type.DELIVERY,
+                title="Courier assigned",
+                message=f"A courier has been assigned to your order {order.order_number} ({delivery.tracking_code}).",
+                metadata={"delivery_id": delivery.id, "order_id": order.id},
+            )
 
     return delivery
 
@@ -135,13 +136,14 @@ def assign_delivery_driver(delivery_id: int, *, driver_id: int) -> Delivery:
         message=f"You have been assigned delivery {delivery.tracking_code} for order {delivery.order.order_number}.",
         metadata={"delivery_id": delivery.id, "order_id": delivery.order_id},
     )
-    notify_user(
-        recipient=delivery.order.customer,
-        notification_type=Notification.Type.DELIVERY,
-        title="Courier assigned",
-        message=f"A courier has been assigned to your order {delivery.order.order_number}.",
-        metadata={"delivery_id": delivery.id, "order_id": delivery.order_id},
-    )
+    if isinstance(delivery.order.customer, User):
+        notify_user(
+            recipient=delivery.order.customer,
+            notification_type=Notification.Type.DELIVERY,
+            title="Courier assigned",
+            message=f"A courier has been assigned to your order {delivery.order.order_number}.",
+            metadata={"delivery_id": delivery.id, "order_id": delivery.order_id},
+        )
 
     return delivery
 
@@ -204,12 +206,13 @@ def update_delivery_status(
         ]
     )
 
-    notify_user(
-        recipient=order.customer,
-        notification_type=Notification.Type.DELIVERY,
-        title=f"Delivery {new_status.replace('_', ' ').title()}",
-        message=f"Delivery {delivery.tracking_code} for order {order.order_number} is now {new_status}.",
-        metadata={"delivery_id": delivery.id, "order_id": order.id, "status": new_status},
-    )
+    if isinstance(order.customer, User):
+        notify_user(
+            recipient=order.customer,
+            notification_type=Notification.Type.DELIVERY,
+            title=f"Delivery {new_status.replace('_', ' ').title()}",
+            message=f"Delivery {delivery.tracking_code} for order {order.order_number} is now {new_status}.",
+            metadata={"delivery_id": delivery.id, "order_id": order.id, "status": new_status},
+        )
 
     return delivery

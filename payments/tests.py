@@ -9,9 +9,9 @@ from rest_framework.test import APITestCase
 
 from catalog.models import Category, Medication
 from inventory.models import StockBatch
-from orders.models import Order
+from orders.models import Customer, Order
 from orders.services import create_order
-from pharmacies.models import Pharmacy
+from pharmacies.models import Pharmacy, PharmacyStaff
 
 from .models import Payment
 
@@ -42,33 +42,51 @@ class PaymentApiTests(APITestCase):
             quantity=20,
             expiry_date=timezone.localdate() + timedelta(days=180),
         )
-        self.customer = User.objects.create_user(
-            email="customer@example.com",
-            password="StrongPassword123!",
+        self.customer = Customer.objects.create(
+            pharmacy=self.pharmacy,
+            full_name="Test Customer",
             phone_number="+254712345678",
-            role=User.Role.CUSTOMER,
         )
-        self.other_customer = User.objects.create_user(
-            email="other@example.com",
+        self.cashier = User.objects.create_user(
+            email="cashier@example.com",
             password="StrongPassword123!",
-            role=User.Role.CUSTOMER,
+            role=User.Role.WORKSPACE_USER,
         )
-        self.pharmacist = User.objects.create_user(
-            email="pharmacist@example.com",
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=self.cashier,
+            role=PharmacyStaff.Role.CASHIER,
+        )
+        self.other_pharmacy = Pharmacy.objects.create(
+            name="Other Pharmacy",
+            license_number="PPB-PAY-2",
+            phone_number="+254700000002",
+            address="Other Rd",
+            city="Nairobi",
+        )
+        self.other_cashier = User.objects.create_user(
+            email="other-cashier@example.com",
             password="StrongPassword123!",
-            role=User.Role.PHARMACIST,
+            role=User.Role.WORKSPACE_USER,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=self.other_pharmacy,
+            user=self.other_cashier,
+            role=PharmacyStaff.Role.CASHIER,
         )
         self.order = create_order(
+            pharmacy=self.pharmacy,
+            served_by=self.cashier,
             customer=self.customer,
             items_data=[{"medication": self.med, "quantity": 2}],
-            delivery_address="CBD, Nairobi",
         )
+        self.client.credentials(HTTP_X_PHARMACY_ID=str(self.pharmacy.id))
 
-    def test_customer_initiate_and_pharmacist_confirm_updates_order(self):
-        self.client.force_authenticate(user=self.customer)
+    def test_cashier_initiates_and_confirms_counter_payment(self):
+        self.client.force_authenticate(user=self.cashier)
         init_resp = self.client.post(
             reverse("payments:payment-list"),
-            {"order": self.order.id, "method": Payment.Method.MPESA},
+            {"order": self.order.id, "method": Payment.Method.CASH},
             format="json",
         )
         self.assertEqual(init_resp.status_code, status.HTTP_201_CREATED)
@@ -76,55 +94,43 @@ class PaymentApiTests(APITestCase):
         self.assertEqual(init_resp.data["status"], Payment.Status.PENDING)
         payment_id = init_resp.data["id"]
 
-        # Customer cannot confirm their own payment
-        forbidden = self.client.post(
+        confirm_resp = self.client.post(
             reverse("payments:payment-confirm", args=[payment_id]),
             {},
             format="json",
         )
-        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
-
-        # Pharmacist confirms payment -> order moves from PENDING to CONFIRMED
-        self.client.force_authenticate(user=self.pharmacist)
-        confirm_resp = self.client.post(
-            reverse("payments:payment-confirm", args=[payment_id]),
-            {"transaction_reference": "MPESA-QWE123RTY"},
-            format="json",
-        )
         self.assertEqual(confirm_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(confirm_resp.data["status"], Payment.Status.COMPLETED)
-        self.assertEqual(confirm_resp.data["transaction_reference"], "MPESA-QWE123RTY")
-
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, Order.Status.CONFIRMED)
+        self.assertEqual(self.order.status, Order.Status.COMPLETED)
 
-    def test_other_customer_cannot_initiate_payment_and_failed_payment_allows_retry(self):
-        self.client.force_authenticate(user=self.other_customer)
-        other_resp = self.client.post(
+    def test_other_workspace_cannot_record_payment_for_order(self):
+        self.client.credentials(HTTP_X_PHARMACY_ID=str(self.other_pharmacy.id))
+        self.client.force_authenticate(user=self.other_cashier)
+        response = self.client.post(
             reverse("payments:payment-list"),
             {"order": self.order.id, "method": Payment.Method.CARD},
             format="json",
         )
-        self.assertEqual(other_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-        self.client.force_authenticate(user=self.customer)
+    def test_failed_payment_can_be_retried(self):
+        self.client.force_authenticate(user=self.cashier)
         first = self.client.post(
             reverse("payments:payment-list"),
-            {"order": self.order.id, "method": Payment.Method.MPESA},
+            {"order": self.order.id, "method": Payment.Method.CASH},
             format="json",
         )
         self.assertEqual(first.status_code, status.HTTP_201_CREATED)
 
-        self.client.force_authenticate(user=self.pharmacist)
         fail_resp = self.client.post(
             reverse("payments:payment-fail", args=[first.data["id"]]),
-            {"provider_payload": {"reason": "Insufficient funds"}},
+            {"provider_payload": {"reason": "Voided"}},
             format="json",
         )
         self.assertEqual(fail_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(fail_resp.data["status"], Payment.Status.FAILED)
 
-        self.client.force_authenticate(user=self.customer)
         retry = self.client.post(
             reverse("payments:payment-list"),
             {"order": self.order.id, "method": Payment.Method.CARD},

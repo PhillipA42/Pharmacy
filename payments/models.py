@@ -15,9 +15,10 @@ def generate_transaction_reference() -> str:
 
 
 class Payment(models.Model):
-    """Payment record associated with a customer order."""
+    """Payment record associated with a pharmacy order/sale."""
 
     class Method(models.TextChoices):
+        CASH = "CASH", "Cash"
         MPESA = "MPESA", "M-Pesa"
         CARD = "CARD", "Card"
         CASH_ON_DELIVERY = "CASH_ON_DELIVERY", "Cash on Delivery"
@@ -28,15 +29,29 @@ class Payment(models.Model):
         FAILED = "FAILED", "Failed"
         REFUNDED = "REFUNDED", "Refunded"
 
+    pharmacy = models.ForeignKey(
+        "pharmacies.Pharmacy",
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
     order = models.ForeignKey(
         "orders.Order",
         on_delete=models.PROTECT,
         related_name="payments",
     )
     customer = models.ForeignKey(
+        "orders.Customer",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payments",
+    )
+    recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        related_name="payments",
+        null=True,
+        blank=True,
+        related_name="recorded_payments",
     )
     amount = models.DecimalField(
         max_digits=12,
@@ -46,7 +61,7 @@ class Payment(models.Model):
     method = models.CharField(
         max_length=24,
         choices=Method.choices,
-        default=Method.MPESA,
+        default=Method.CASH,
     )
     status = models.CharField(
         max_length=20,
@@ -63,6 +78,7 @@ class Payment(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["pharmacy", "status", "created_at"]),
             models.Index(fields=["order", "status"]),
             models.Index(fields=["customer", "status"]),
         ]

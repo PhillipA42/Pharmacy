@@ -1,11 +1,12 @@
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema
-from rest_framework import mixins, permissions, status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from accounts.permissions import IsPharmacistOrAdmin, is_pharmacist_or_admin
+from pharmacies.mixins import TenantScopedViewSetMixin
+from pharmacies.permissions import IsWorkspaceCashierOrAbove, IsWorkspacePharmacistOrOwner
 
 from .models import Payment
 from .serializers import (
@@ -18,24 +19,24 @@ from .services import confirm_payment, fail_payment, initiate_payment, refund_pa
 
 
 class PaymentViewSet(
+    TenantScopedViewSetMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Initiate and track payments for pharmacy orders."""
+    """Record and track payments strictly within the active pharmacy workspace."""
 
+    queryset = Payment.objects.all()
     serializer_class = PaymentSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsWorkspaceCashierOrAbove]
 
     def get_queryset(self):
+        queryset = super().get_queryset().select_related(
+            "order", "customer", "recorded_by"
+        )
         if getattr(self, "swagger_fake_view", False):
-            return Payment.objects.none()
-
-        queryset = Payment.objects.select_related("order", "customer")
-
-        if not is_pharmacist_or_admin(self.request.user):
-            return queryset.filter(customer=self.request.user)
+            return queryset
 
         status_filter = self.request.query_params.get("status")
         if status_filter:
@@ -54,7 +55,7 @@ class PaymentViewSet(
             queryset = queryset.filter(
                 Q(transaction_reference__icontains=search)
                 | Q(order__order_number__icontains=search)
-                | Q(customer__email__icontains=search)
+                | Q(customer__full_name__icontains=search)
             )
 
         return queryset
@@ -63,13 +64,20 @@ class PaymentViewSet(
     def create(self, request, *args, **kwargs):
         serializer = PaymentInitiateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        pharmacy = self.get_current_pharmacy()
 
         try:
             payment = initiate_payment(
+                pharmacy=pharmacy,
                 order_id=serializer.validated_data["order"].id,
                 actor=request.user,
                 method=serializer.validated_data["method"],
                 phone_number=serializer.validated_data["phone_number"],
+            )
+        except ObjectDoesNotExist:
+            return Response(
+                {"detail": "Order not found in this pharmacy workspace."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
@@ -83,9 +91,14 @@ class PaymentViewSet(
         payment = self.get_object()
         serializer = serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
+        pharmacy = self.get_current_pharmacy()
 
         try:
-            updated = service_fn(payment.id, **serializer.validated_data)
+            updated = service_fn(
+                payment.id,
+                pharmacy=pharmacy,
+                **serializer.validated_data,
+            )
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -98,18 +111,18 @@ class PaymentViewSet(
     @action(
         detail=True,
         methods=["post"],
-        permission_classes=[IsPharmacistOrAdmin],
+        permission_classes=[IsWorkspaceCashierOrAbove],
         serializer_class=PaymentConfirmSerializer,
     )
     def confirm(self, request, pk=None):
-        """Mark a pending payment completed and confirm the associated order."""
+        """Mark a pending payment completed and confirm/complete the associated order."""
         return self._run_payment_action(request, PaymentConfirmSerializer, confirm_payment)
 
     @extend_schema(request=PaymentPayloadSerializer, responses=PaymentSerializer)
     @action(
         detail=True,
         methods=["post"],
-        permission_classes=[IsPharmacistOrAdmin],
+        permission_classes=[IsWorkspaceCashierOrAbove],
         serializer_class=PaymentPayloadSerializer,
     )
     def fail(self, request, pk=None):
@@ -120,9 +133,9 @@ class PaymentViewSet(
     @action(
         detail=True,
         methods=["post"],
-        permission_classes=[IsPharmacistOrAdmin],
+        permission_classes=[IsWorkspacePharmacistOrOwner],
         serializer_class=PaymentPayloadSerializer,
     )
     def refund(self, request, pk=None):
-        """Mark a completed payment as refunded."""
+        """Mark a completed payment as refunded (pharmacist or owner only)."""
         return self._run_payment_action(request, PaymentPayloadSerializer, refund_payment)

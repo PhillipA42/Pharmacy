@@ -6,19 +6,27 @@ from .models import Payment
 
 
 class PaymentSerializer(serializers.ModelSerializer):
-    """Serializer for retrieving payment records."""
+    """Serializer for retrieving workspace-scoped payment records."""
 
     order_number = serializers.CharField(source="order.order_number", read_only=True)
-    customer_email = serializers.EmailField(source="customer.email", read_only=True)
+    customer_name = serializers.CharField(
+        source="customer.full_name", read_only=True, allow_null=True
+    )
+    recorded_by_email = serializers.EmailField(
+        source="recorded_by.email", read_only=True, allow_null=True
+    )
 
     class Meta:
         model = Payment
         fields = (
             "id",
+            "pharmacy",
             "order",
             "order_number",
             "customer",
-            "customer_email",
+            "customer_name",
+            "recorded_by",
+            "recorded_by_email",
             "amount",
             "method",
             "status",
@@ -33,7 +41,7 @@ class PaymentSerializer(serializers.ModelSerializer):
 
 
 class PaymentInitiateSerializer(serializers.Serializer):
-    """Input serializer for initiating a payment on an order."""
+    """Input serializer for initiating a payment on a pharmacy order."""
 
     order = serializers.PrimaryKeyRelatedField(queryset=Order.objects.all())
     method = serializers.ChoiceField(choices=Payment.Method.choices)

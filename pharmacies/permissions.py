@@ -43,6 +43,14 @@ class IsWorkspaceSalesAccess(IsWorkspaceMember):
     }
 
 
+class IsWorkspaceCashierOrAbove(IsWorkspaceMember):
+    allowed_roles = {
+        PharmacyStaff.Role.OWNER,
+        PharmacyStaff.Role.PHARMACIST,
+        PharmacyStaff.Role.CASHIER,
+    }
+
+
 class IsWorkspaceCatalogAccess(IsWorkspaceMember):
     """Allow all workspace members to read catalog; restrict writes to inventory/pharmacist/owner."""
 

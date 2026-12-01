@@ -10,9 +10,9 @@ from rest_framework.test import APITestCase
 from catalog.models import Category, Medication
 from inventory.models import StockBatch
 from notifications.models import Notification
-from orders.models import Order
+from orders.models import Customer, Order
 from orders.services import create_order, transition_order_status
-from pharmacies.models import Pharmacy
+from pharmacies.models import Pharmacy, PharmacyStaff
 
 from .models import Delivery
 
@@ -53,6 +53,16 @@ class DeliveryApiTests(APITestCase):
             password="StrongPassword123!",
             role=User.Role.PHARMACIST,
         )
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=self.pharmacist,
+            role=PharmacyStaff.Role.PHARMACIST,
+        )
+        self.pharmacy_customer = Customer.objects.create(
+            pharmacy=self.pharmacy,
+            full_name="Delivery Customer",
+            phone_number="+254700000010",
+        )
         self.driver = User.objects.create_user(
             email="driver@example.com",
             password="StrongPassword123!",
@@ -64,11 +74,19 @@ class DeliveryApiTests(APITestCase):
             role=User.Role.DELIVERY,
         )
         self.order = create_order(
-            customer=self.customer,
+            pharmacy=self.pharmacy,
+            served_by=self.pharmacist,
+            customer=self.pharmacy_customer,
+            sale_type=Order.SaleType.DELIVERY,
             items_data=[{"medication": self.med, "quantity": 2}],
             delivery_address="Kileleshwa, Nairobi",
         )
-        transition_order_status(self.order.id, Order.Status.CONFIRMED, actor=self.pharmacist)
+        transition_order_status(
+            self.order.id,
+            pharmacy=self.pharmacy,
+            new_status=Order.Status.CONFIRMED,
+            actor=self.pharmacist,
+        )
 
     def test_pharmacist_creates_and_driver_completes_delivery_syncs_order_and_notifications(self):
         self.client.force_authenticate(user=self.pharmacist)
@@ -109,10 +127,10 @@ class DeliveryApiTests(APITestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.DELIVERED)
 
-        # Customer received delivery notifications
+        # The old customer login is not linked to pharmacy customer records.
         self.assertTrue(
             Notification.objects.filter(
-                recipient=self.customer,
+                recipient=self.driver,
                 notification_type=Notification.Type.DELIVERY,
             ).exists()
         )

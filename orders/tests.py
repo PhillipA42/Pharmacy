@@ -12,10 +12,10 @@ from rest_framework.test import APITestCase
 
 from catalog.models import Category, Medication
 from inventory.models import StockBatch
-from pharmacies.models import Pharmacy
+from pharmacies.models import Pharmacy, PharmacyStaff
 from prescriptions.models import Prescription, PrescriptionItem
 
-from .models import Order
+from .models import Customer, Order
 
 User = get_user_model()
 TEMP_MEDIA_DIR = tempfile.TemporaryDirectory()
@@ -79,6 +79,18 @@ class OrderApiTests(APITestCase):
             password="StrongPassword123!",
             role=User.Role.PHARMACIST,
         )
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=self.pharmacist,
+            role=PharmacyStaff.Role.PHARMACIST,
+        )
+        self.pharmacy_customer = Customer.objects.create(
+            pharmacy=self.pharmacy,
+            full_name="Walk-in Customer",
+            phone_number="+254700000010",
+            address="Westlands, Nairobi",
+        )
+        self.client.credentials(HTTP_X_PHARMACY_ID=str(self.pharmacy.id))
 
     def _create_approved_rx(self, qty=10):
         rx = Prescription.objects.create(
@@ -97,10 +109,12 @@ class OrderApiTests(APITestCase):
         return rx
 
     def test_otc_order_deducts_stock_and_cancel_restores_it(self):
-        self.client.force_authenticate(user=self.customer)
+        self.client.force_authenticate(user=self.pharmacist)
         create_resp = self.client.post(
             reverse("orders:order-list"),
             {
+                "customer": self.pharmacy_customer.id,
+                "sale_type": Order.SaleType.DELIVERY,
                 "delivery_address": "Westlands, Nairobi",
                 "items": [{"medication": self.otc_med.id, "quantity": 4}],
             },
@@ -124,10 +138,11 @@ class OrderApiTests(APITestCase):
         self.assertEqual(self.otc_batch.quantity, 20)
 
     def test_rx_medication_requires_approved_prescription_and_respects_quantity(self):
-        self.client.force_authenticate(user=self.customer)
+        self.client.force_authenticate(user=self.pharmacist)
         no_rx_resp = self.client.post(
             reverse("orders:order-list"),
             {
+                "sale_type": Order.SaleType.DELIVERY,
                 "delivery_address": "Kilimani, Nairobi",
                 "items": [{"medication": self.rx_med.id, "quantity": 2}],
             },
@@ -140,6 +155,7 @@ class OrderApiTests(APITestCase):
             reverse("orders:order-list"),
             {
                 "prescription": rx.id,
+                "sale_type": Order.SaleType.DELIVERY,
                 "delivery_address": "Kilimani, Nairobi",
                 "items": [{"medication": self.rx_med.id, "quantity": 6}],
             },
@@ -151,6 +167,7 @@ class OrderApiTests(APITestCase):
             reverse("orders:order-list"),
             {
                 "prescription": rx.id,
+                "sale_type": Order.SaleType.DELIVERY,
                 "delivery_address": "Kilimani, Nairobi",
                 "items": [{"medication": self.rx_med.id, "quantity": 5}],
             },
@@ -159,3 +176,36 @@ class OrderApiTests(APITestCase):
         self.assertEqual(ok_resp.status_code, status.HTTP_201_CREATED)
         self.rx_batch.refresh_from_db()
         self.assertEqual(self.rx_batch.quantity, 10)
+
+    def test_rejects_customer_and_medication_from_another_workspace(self):
+        other_pharmacy = Pharmacy.objects.create(
+            name="Other Pharmacy",
+            license_number="PPB-ORD-OTHER",
+            phone_number="+254700000002",
+            address="Other Rd",
+            city="Nairobi",
+        )
+        other_customer = Customer.objects.create(
+            pharmacy=other_pharmacy,
+            full_name="Other Tenant Customer",
+        )
+        self.client.force_authenticate(user=self.pharmacist)
+        response = self.client.post(
+            reverse("orders:order-list"),
+            {
+                "customer": other_customer.id,
+                "items": [{"medication": self.otc_med.id, "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_counter_sale_does_not_require_delivery_details(self):
+        self.client.force_authenticate(user=self.pharmacist)
+        response = self.client.post(
+            reverse("orders:order-list"),
+            {"items": [{"medication": self.otc_med.id, "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["sale_type"], Order.SaleType.COUNTER)
