@@ -33,6 +33,8 @@ urlpatterns = [
     path('api/catalog/', include('catalog.urls')),
     path('api/inventory/', include('inventory.urls')),
     path('api/prescriptions/', include('prescriptions.urls')),
+    path('api/orders/', include('orders.urls')),
+    path('api/payments/', include('payments.urls')),
 ]
 
 if settings.DEBUG:

@@ -1,3 +1,20 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Payment
+
+
+@admin.register(Payment)
+class PaymentAdmin(admin.ModelAdmin):
+    list_display = (
+        "transaction_reference",
+        "order",
+        "customer",
+        "amount",
+        "method",
+        "status",
+        "paid_at",
+        "created_at",
+    )
+    list_filter = ("method", "status", "created_at")
+    search_fields = ("transaction_reference", "order__order_number", "customer__email", "phone_number")
+    readonly_fields = ("created_at", "updated_at")

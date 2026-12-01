@@ -180,6 +180,11 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "API for the Medicare Pharmacy Management System",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "ENUM_NAME_OVERRIDES": {
+        "PrescriptionStatusEnum": "prescriptions.models.Prescription.Status",
+        "OrderStatusEnum": "orders.models.Order.Status",
+        "PaymentStatusEnum": "payments.models.Payment.Status",
+    },
 }
 
 CORS_ALLOW_ALL_ORIGINS = True
