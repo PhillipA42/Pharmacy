@@ -37,6 +37,7 @@ class DeliveryApiTests(APITestCase):
             unit_price=Decimal("150.00"),
         )
         StockBatch.objects.create(
+            pharmacy=self.pharmacy,
             medication=self.med,
             batch_number="ANT-B1",
             quantity=30,

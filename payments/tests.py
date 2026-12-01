@@ -36,6 +36,7 @@ class PaymentApiTests(APITestCase):
             unit_price=Decimal("300.00"),
         )
         StockBatch.objects.create(
+            pharmacy=self.pharmacy,
             medication=self.med,
             batch_number="VIT-B1",
             quantity=20,

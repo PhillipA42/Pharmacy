@@ -55,12 +55,14 @@ class OrderApiTests(APITestCase):
         )
         self.today = timezone.localdate()
         self.otc_batch = StockBatch.objects.create(
+            pharmacy=self.pharmacy,
             medication=self.otc_med,
             batch_number="PCM-B1",
             quantity=20,
             expiry_date=self.today + timedelta(days=90),
         )
         self.rx_batch = StockBatch.objects.create(
+            pharmacy=self.pharmacy,
             medication=self.rx_med,
             batch_number="AMX-B1",
             quantity=15,
