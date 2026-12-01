@@ -48,7 +48,7 @@ class NotificationApiTests(APITestCase):
         self.assertEqual(count_resp.data["unread_count"], 2)
 
         list_resp = self.client.get(reverse("notifications:notification-list"))
-        self.assertEqual(len(list_resp.data), 2)
+        self.assertEqual(len(list_resp.data["results"]), 2)
 
         mark_one = self.client.post(
             reverse("notifications:notification-mark-read", args=[self.n1.id])

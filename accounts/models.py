@@ -36,6 +36,8 @@ class UserManager(BaseUserManager):
 class User(AbstractUser):
 
     class Role(models.TextChoices):
+        PLATFORM_ADMIN = "PLATFORM_ADMIN", "Platform Administrator"
+        WORKSPACE_USER = "WORKSPACE_USER", "Workspace User"
         CUSTOMER = "CUSTOMER", "Customer"
         PHARMACIST = "PHARMACIST", "Pharmacist"
         ADMIN = "ADMIN", "Administrator"

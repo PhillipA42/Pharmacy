@@ -47,8 +47,8 @@ class CatalogApiTests(APITestCase):
     def test_public_can_browse_only_active_medications(self):
         response = self.client.get(reverse("catalog:medication-list"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]["sku"], "AMX-500")
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(response.data["results"][0]["sku"], "AMX-500")
 
     def test_customer_cannot_create_medication(self):
         self.client.force_authenticate(user=self.customer)
@@ -86,5 +86,5 @@ class CatalogApiTests(APITestCase):
             {"requires_prescription": "false", "q": "acetaminophen"},
         )
         self.assertEqual(filter_resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(filter_resp.data), 1)
-        self.assertEqual(filter_resp.data[0]["sku"], "PCM-500")
+        self.assertEqual(len(filter_resp.data["results"]), 1)
+        self.assertEqual(filter_resp.data["results"][0]["sku"], "PCM-500")

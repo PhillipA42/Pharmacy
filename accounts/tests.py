@@ -54,3 +54,43 @@ class AuthEndpointsTests(APITestCase):
         self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_resp.data["first_name"], "Alex")
         self.assertEqual(patch_resp.data["role"], User.Role.PHARMACIST)
+
+    def test_platform_admin_user_management_and_workspace_login_claims(self):
+        workspace_user = User.objects.create_user(
+            email="owner@goodhealth.co.ke",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+
+        # Workspace user with no assigned pharmacy cannot log in
+        no_ws_login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "owner@goodhealth.co.ke", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(no_ws_login.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Workspace user cannot access platform user list
+        self.client.force_authenticate(user=workspace_user)
+        forbidden = self.client.get(reverse("accounts:user-list"))
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Platform admin can log in and manage users
+        platform_admin = User.objects.create_user(
+            email="platform@medicare.co.ke",
+            password="StrongPassword123!",
+            role=User.Role.PLATFORM_ADMIN,
+        )
+        admin_login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "platform@medicare.co.ke", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(admin_login.status_code, status.HTTP_200_OK)
+        self.assertTrue(admin_login.data["user"]["is_platform_admin"])
+
+        self.client.force_authenticate(user=platform_admin)
+        list_resp = self.client.get(reverse("accounts:user-list"), {"role": "WORKSPACE_USER"})
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_resp.data["count"], 1)
+        self.assertEqual(list_resp.data["results"][0]["email"], "owner@goodhealth.co.ke")

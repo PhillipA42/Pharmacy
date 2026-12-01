@@ -52,6 +52,7 @@ INSTALLED_APPS = [
 
 
     'accounts',
+    'pharmacies',
     'catalog',
     'inventory',
     'prescriptions',
@@ -166,6 +167,9 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
 
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 20,
+
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
@@ -185,6 +189,10 @@ SPECTACULAR_SETTINGS = {
         "OrderStatusEnum": "orders.models.Order.Status",
         "PaymentStatusEnum": "payments.models.Payment.Status",
         "DeliveryStatusEnum": "deliveries.models.Delivery.Status",
+        "PharmacyStatusEnum": "pharmacies.models.Pharmacy.Status",
+        "PharmacyStaffRoleEnum": "pharmacies.models.PharmacyStaff.Role",
+        "UserRoleEnum": "accounts.models.User.Role",
+        "ApprovalDecisionEnum": [("APPROVED", "Approved"), ("REJECTED", "Rejected")],
     },
 }
 

@@ -1,0 +1,223 @@
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from notifications.models import Notification
+
+from .models import Pharmacy, PharmacyStaff
+
+User = get_user_model()
+
+
+class PharmacySaaSWorkspaceTests(APITestCase):
+    def setUp(self):
+        self.platform_admin = User.objects.create_user(
+            email="platform@medicare.co.ke",
+            password="StrongPassword123!",
+            role=User.Role.PLATFORM_ADMIN,
+        )
+        self.other_user = User.objects.create_user(
+            email="outsider@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+
+    def test_platform_owner_provisions_pharmacy_and_owner_accesses_workspace(self):
+        # Non-platform-admin cannot provision a pharmacy
+        self.client.force_authenticate(user=self.other_user)
+        forbidden = self.client.post(
+            reverse("pharmacies:platform-pharmacy-list"),
+            {
+                "name": "Unauthorized Pharmacy",
+                "license_number": "PPB-0001",
+                "phone_number": "+254700000001",
+                "address": "Moi Ave",
+                "city": "Nairobi",
+            },
+            format="json",
+        )
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Platform owner provisions Pharmacy A + its owner account
+        self.client.force_authenticate(user=self.platform_admin)
+        provision_resp = self.client.post(
+            reverse("pharmacies:platform-pharmacy-list"),
+            {
+                "name": "CarePlus Pharmacy",
+                "license_number": "PPB-CARE-001",
+                "email": "info@careplus.co.ke",
+                "phone_number": "+254711223344",
+                "address": "Westlands Rd",
+                "city": "Nairobi",
+                "county": "Nairobi",
+                "settings": {"currency": "KES", "low_stock_threshold": 15},
+                "owner_details": {
+                    "email": "owner@careplus.co.ke",
+                    "password": "StrongPassword123!",
+                    "first_name": "Grace",
+                    "last_name": "Njeri",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(provision_resp.status_code, status.HTTP_201_CREATED)
+        pharmacy_a_id = provision_resp.data["id"]
+        self.assertEqual(provision_resp.data["status"], Pharmacy.Status.ACTIVE)
+
+        owner_a = User.objects.get(email="owner@careplus.co.ke")
+        self.assertEqual(owner_a.role, User.Role.WORKSPACE_USER)
+        self.assertTrue(
+            PharmacyStaff.objects.filter(
+                pharmacy_id=pharmacy_a_id,
+                user=owner_a,
+                role=PharmacyStaff.Role.OWNER,
+                is_active=True,
+            ).exists()
+        )
+        self.assertTrue(Notification.objects.filter(recipient=owner_a).exists())
+
+        # Owner logs in and receives workspace list in JWT payload
+        self.client.force_authenticate(user=None)
+        login_resp = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "owner@careplus.co.ke", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(login_resp.data["user"]["is_platform_admin"])
+        self.assertEqual(len(login_resp.data["workspaces"]), 1)
+        self.assertEqual(login_resp.data["workspaces"][0]["pharmacy_id"], pharmacy_a_id)
+
+        # Owner accesses and updates their workspace profile
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login_resp.data['access']}")
+        current_resp = self.client.get(reverse("pharmacies:workspace-current"))
+        self.assertEqual(current_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(current_resp.data["name"], "CarePlus Pharmacy")
+
+        patch_resp = self.client.patch(
+            reverse("pharmacies:workspace-current"),
+            {"city": "Mombasa", "settings": {"currency": "KES", "tax_rate": 16}},
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data["city"], "Mombasa")
+
+    def test_cross_tenant_isolation_multi_workspace_header_and_suspension(self):
+        owner_a = User.objects.create_user(
+            email="ownera@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+        cashier_a = User.objects.create_user(
+            email="cashier@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+        pharmacy_a = Pharmacy.objects.create(
+            name="Alpha Pharmacy",
+            owner=owner_a,
+            license_number="PPB-A-1",
+            phone_number="+254700000011",
+            address="Road A",
+            city="Nairobi",
+            created_by=self.platform_admin,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=pharmacy_a, user=owner_a, role=PharmacyStaff.Role.OWNER
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=pharmacy_a, user=cashier_a, role=PharmacyStaff.Role.CASHIER
+        )
+
+        pharmacy_b = Pharmacy.objects.create(
+            name="Beta Pharmacy",
+            owner=self.other_user,
+            license_number="PPB-B-1",
+            phone_number="+254700000022",
+            address="Road B",
+            city="Kisumu",
+            created_by=self.platform_admin,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=pharmacy_b, user=self.other_user, role=PharmacyStaff.Role.OWNER
+        )
+
+        # Cashier can GET current workspace, but cannot PATCH workspace settings
+        self.client.force_authenticate(user=cashier_a)
+        cashier_get = self.client.get(reverse("pharmacies:workspace-current"))
+        self.assertEqual(cashier_get.status_code, status.HTTP_200_OK)
+        cashier_patch = self.client.patch(
+            reverse("pharmacies:workspace-current"),
+            {"name": "Hacked"},
+            format="json",
+        )
+        self.assertEqual(cashier_patch.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner A cannot access Pharmacy B by spoofing X-Pharmacy-ID
+        self.client.force_authenticate(user=owner_a)
+        spoof_resp = self.client.get(
+            reverse("pharmacies:workspace-current"),
+            HTTP_X_PHARMACY_ID=str(pharmacy_b.id),
+        )
+        self.assertEqual(spoof_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Multi-workspace user must supply X-Pharmacy-ID when assigned to 2 pharmacies
+        PharmacyStaff.objects.create(
+            pharmacy=pharmacy_b, user=owner_a, role=PharmacyStaff.Role.PHARMACIST
+        )
+        ambiguous_resp = self.client.get(reverse("pharmacies:workspace-current"))
+        self.assertEqual(ambiguous_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        scoped_b = self.client.get(
+            reverse("pharmacies:workspace-current"),
+            HTTP_X_PHARMACY_ID=str(pharmacy_b.id),
+        )
+        self.assertEqual(scoped_b.status_code, status.HTTP_200_OK)
+        self.assertEqual(scoped_b.data["id"], pharmacy_b.id)
+
+        # Platform owner suspends Pharmacy A -> access via X-Pharmacy-ID A is blocked
+        self.client.force_authenticate(user=self.platform_admin)
+        suspend_resp = self.client.post(
+            reverse("pharmacies:platform-pharmacy-suspend", args=[pharmacy_a.id]),
+            {"reason": "Subscription overdue"},
+            format="json",
+        )
+        self.assertEqual(suspend_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(suspend_resp.data["status"], Pharmacy.Status.SUSPENDED)
+
+        self.client.force_authenticate(user=owner_a)
+        blocked_a = self.client.get(
+            reverse("pharmacies:workspace-current"),
+            HTTP_X_PHARMACY_ID=str(pharmacy_a.id),
+        )
+        self.assertEqual(blocked_a.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Cashier A whose only workspace is suspended cannot log in
+        self.client.force_authenticate(user=None)
+        cashier_login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "cashier@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(cashier_login.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Platform owner analytics reflects active/suspended counts
+        self.client.force_authenticate(user=self.platform_admin)
+        analytics = self.client.get(reverse("pharmacies:platform-analytics"))
+        self.assertEqual(analytics.status_code, status.HTTP_200_OK)
+        self.assertEqual(analytics.data["total_pharmacies"], 2)
+        self.assertEqual(analytics.data["active_pharmacies"], 1)
+        self.assertEqual(analytics.data["suspended_pharmacies"], 1)
+
+        # Reactivate restores access
+        reactivate = self.client.post(
+            reverse("pharmacies:platform-pharmacy-activate", args=[pharmacy_a.id])
+        )
+        self.assertEqual(reactivate.status_code, status.HTTP_200_OK)
+        self.client.force_authenticate(user=owner_a)
+        restored = self.client.get(
+            reverse("pharmacies:workspace-current"),
+            HTTP_X_PHARMACY_ID=str(pharmacy_a.id),
+        )
+        self.assertEqual(restored.status_code, status.HTTP_200_OK)

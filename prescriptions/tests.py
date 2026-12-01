@@ -75,7 +75,7 @@ class PrescriptionApiTests(APITestCase):
         self.client.force_authenticate(user=self.other_patient)
         other_list = self.client.get(reverse("prescriptions:prescription-list"))
         self.assertEqual(other_list.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(other_list.data), 0)
+        self.assertEqual(len(other_list.data["results"]), 0)
 
         other_detail = self.client.get(
             reverse("prescriptions:prescription-detail", args=[rx_id])

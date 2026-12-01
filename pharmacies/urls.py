@@ -1,0 +1,21 @@
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from .views import (
+    CurrentWorkspaceView,
+    MyWorkspacesView,
+    PlatformAnalyticsView,
+    PlatformPharmacyViewSet,
+)
+
+app_name = "pharmacies"
+
+platform_router = DefaultRouter()
+platform_router.register("pharmacies", PlatformPharmacyViewSet, basename="platform-pharmacy")
+
+urlpatterns = [
+    path("platform/", include(platform_router.urls)),
+    path("platform/analytics/", PlatformAnalyticsView.as_view(), name="platform-analytics"),
+    path("workspaces/mine/", MyWorkspacesView.as_view(), name="workspace-mine"),
+    path("workspaces/current/", CurrentWorkspaceView.as_view(), name="workspace-current"),
+]

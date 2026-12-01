@@ -2,21 +2,8 @@ from decimal import Decimal
 
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.utils.text import slugify
 
-
-def generate_unique_slug(instance, source_value: str) -> str:
-    """Generate a unique slug for a model instance from source_value."""
-    base_slug = slugify(source_value) or "item"
-    model_class = instance.__class__
-    slug = base_slug
-    counter = 1
-
-    while model_class.objects.filter(slug=slug).exclude(pk=instance.pk).exists():
-        slug = f"{base_slug}-{counter}"
-        counter += 1
-
-    return slug
+from config.utils import generate_unique_slug
 
 
 class Category(models.Model):

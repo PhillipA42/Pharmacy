@@ -74,7 +74,7 @@ class DeliveryApiTests(APITestCase):
         # Unassigned driver cannot see or update the delivery
         self.client.force_authenticate(user=self.other_driver)
         other_list = self.client.get(reverse("deliveries:delivery-list"))
-        self.assertEqual(len(other_list.data), 0)
+        self.assertEqual(len(other_list.data["results"]), 0)
 
         # Assigned driver picks up -> order becomes OUT_FOR_DELIVERY
         self.client.force_authenticate(user=self.driver)
