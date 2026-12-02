@@ -10,6 +10,7 @@ class PublicStoreSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     slug = serializers.SlugField()
+    currency = serializers.CharField()
     logo = serializers.ImageField(allow_null=True)
     banner = serializers.ImageField(allow_null=True)
     tagline = serializers.CharField(allow_blank=True)
@@ -24,6 +25,22 @@ class PublicStoreSerializer(serializers.Serializer):
     accepts_delivery = serializers.BooleanField()
     accepts_pickup = serializers.BooleanField()
     accepts_prescriptions = serializers.BooleanField()
+
+
+class PublicStoreDirectorySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    slug = serializers.SlugField()
+    logo = serializers.ImageField(allow_null=True)
+    tagline = serializers.CharField(allow_blank=True)
+    city = serializers.CharField()
+    county = serializers.CharField(allow_blank=True)
+
+
+class PublicStorefrontSummarySerializer(serializers.Serializer):
+    published_store_count = serializers.IntegerField()
+    listed_product_count = serializers.IntegerField()
+    cities_served = serializers.IntegerField()
 
 
 class StoreProductSerializer(serializers.ModelSerializer):

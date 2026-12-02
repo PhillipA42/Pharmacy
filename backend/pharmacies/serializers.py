@@ -38,6 +38,7 @@ class PharmacySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "slug",
+            "custom_domain",
             "owner",
             "owner_email",
             "license_number",
@@ -66,6 +67,7 @@ class PharmacySerializer(serializers.ModelSerializer):
         read_only_fields = (
             "id",
             "slug",
+            "custom_domain",
             "owner",
             "owner_email",
             "status",
@@ -196,6 +198,7 @@ class PlatformPharmacyUpdateSerializer(serializers.ModelSerializer):
         model = Pharmacy
         fields = (
             "name",
+            "custom_domain",
             "license_number",
             "email",
             "phone_number",

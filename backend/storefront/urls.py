@@ -1,6 +1,9 @@
 from django.urls import path
 
 from .views import (
+    StorefrontDirectoryView,
+    StorefrontDomainResolverView,
+    StorefrontSummaryView,
     StoreOrderCreateView,
     StoreMyOrdersView,
     StoreMyOrderCancelView,
@@ -15,6 +18,9 @@ from .views import (
 app_name = "storefront"
 
 urlpatterns = [
+    path("directory/", StorefrontDirectoryView.as_view(), name="directory"),
+    path("summary/", StorefrontSummaryView.as_view(), name="summary"),
+    path("domain/resolve/", StorefrontDomainResolverView.as_view(), name="domain-resolve"),
     path("<slug:slug>/", StorefrontView.as_view(), name="storefront"),
     path("<slug:slug>/products/", StoreProductListView.as_view(), name="products"),
     path("<slug:slug>/categories/", StoreCategoryListView.as_view(), name="categories"),

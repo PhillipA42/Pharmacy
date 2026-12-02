@@ -15,6 +15,18 @@ class Pharmacy(models.Model):
 
     name = models.CharField(max_length=180, unique=True)
     slug = models.SlugField(max_length=200, unique=True, blank=True)
+    custom_domain = models.CharField(
+        max_length=253,
+        unique=True,
+        blank=True,
+        null=True,
+        validators=[
+            RegexValidator(
+                r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$",
+                "Enter a valid domain name without a scheme or path.",
+            )
+        ],
+    )
     owner = models.ForeignKey(
         django_settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -79,6 +91,7 @@ class Pharmacy(models.Model):
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = generate_unique_slug(self, self.name)
+        self.custom_domain = (self.custom_domain or "").strip().lower().rstrip(".") or None
         super().save(*args, **kwargs)
 
     def __str__(self):

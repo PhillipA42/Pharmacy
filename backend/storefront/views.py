@@ -24,7 +24,9 @@ from .serializers import (
     OrderTrackingSerializer,
     PublicOrderSerializer,
     PublicPrescriptionUploadSerializer,
+    PublicStoreDirectorySerializer,
     PublicStoreSerializer,
+    PublicStorefrontSummarySerializer,
     StoreOrderCreateSerializer,
     StoreCategorySerializer,
     StoreProductSerializer,
@@ -39,6 +41,53 @@ def get_public_pharmacy(slug, *, require_storefront=True):
     if pharmacy is None:
         raise NotFound("This pharmacy storefront is unavailable.")
     return pharmacy
+
+
+def get_public_pharmacy_by_domain(host):
+    host = host.split(":", 1)[0].strip().lower().rstrip(".")
+    pharmacy = Pharmacy.objects.filter(
+        custom_domain=host,
+        status=Pharmacy.Status.ACTIVE,
+        storefront_enabled=True,
+    ).first()
+    if pharmacy is None:
+        raise NotFound("No published pharmacy storefront is mapped to this domain.")
+    return pharmacy
+
+
+def public_store_payload(pharmacy):
+    return {
+        "id": pharmacy.id,
+        "name": pharmacy.name,
+        "slug": pharmacy.slug,
+        "currency": pharmacy.settings.get("currency", "KES"),
+        "logo": pharmacy.logo,
+        "banner": pharmacy.storefront_banner,
+        "tagline": pharmacy.storefront_tagline,
+        "description": pharmacy.storefront_description,
+        "primary_color": pharmacy.storefront_primary_color,
+        "accent_color": pharmacy.storefront_accent_color,
+        "email": pharmacy.email,
+        "phone_number": pharmacy.phone_number,
+        "address": pharmacy.address,
+        "city": pharmacy.city,
+        "county": pharmacy.county,
+        "accepts_delivery": pharmacy.storefront_delivery_enabled,
+        "accepts_pickup": pharmacy.storefront_pickup_enabled,
+        "accepts_prescriptions": True,
+    }
+
+
+class StorefrontDomainResolverView(APIView):
+    """Resolve the incoming Host name to a currently published pharmacy slug."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+
+    def get(self, request):
+        pharmacy = get_public_pharmacy_by_domain(request.get_host())
+        return Response({"slug": pharmacy.slug})
 
 
 def product_queryset(pharmacy):
@@ -66,6 +115,45 @@ def product_queryset(pharmacy):
     )
 
 
+class StorefrontDirectoryView(generics.ListAPIView):
+    """Public directory of active, published pharmacy storefronts."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+    serializer_class = PublicStoreDirectorySerializer
+
+    def get_queryset(self):
+        return Pharmacy.objects.filter(
+            status=Pharmacy.Status.ACTIVE,
+            storefront_enabled=True,
+        ).order_by("name")
+
+
+class StorefrontSummaryView(APIView):
+    """Public, accurate adoption metrics for the Pharmora landing page."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_browse"
+
+    def get(self, request):
+        pharmacies = Pharmacy.objects.filter(
+            status=Pharmacy.Status.ACTIVE,
+            storefront_enabled=True,
+        )
+        data = {
+            "published_store_count": pharmacies.count(),
+            "listed_product_count": Medication.objects.filter(
+                pharmacy__in=pharmacies,
+                is_active=True,
+                category__is_active=True,
+            ).count(),
+            "cities_served": pharmacies.values("city").distinct().count(),
+        }
+        return Response(PublicStorefrontSummarySerializer(data).data)
+
+
 class StorefrontView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -73,26 +161,11 @@ class StorefrontView(APIView):
 
     def get(self, request, slug):
         pharmacy = get_public_pharmacy(slug)
-        payload = {
-            "id": pharmacy.id,
-            "name": pharmacy.name,
-            "slug": pharmacy.slug,
-            "logo": pharmacy.logo,
-            "banner": pharmacy.storefront_banner,
-            "tagline": pharmacy.storefront_tagline,
-            "description": pharmacy.storefront_description,
-            "primary_color": pharmacy.storefront_primary_color,
-            "accent_color": pharmacy.storefront_accent_color,
-            "email": pharmacy.email,
-            "phone_number": pharmacy.phone_number,
-            "address": pharmacy.address,
-            "city": pharmacy.city,
-            "county": pharmacy.county,
-            "accepts_delivery": pharmacy.storefront_delivery_enabled,
-            "accepts_pickup": pharmacy.storefront_pickup_enabled,
-            "accepts_prescriptions": True,
-        }
-        return Response(PublicStoreSerializer(payload, context={"request": request}).data)
+        return Response(
+            PublicStoreSerializer(
+                public_store_payload(pharmacy), context={"request": request}
+            ).data
+        )
 
 
 class StoreProductListView(generics.ListAPIView):

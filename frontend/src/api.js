@@ -1,8 +1,8 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
-export async function apiRequest(path, { token, pharmacyId, ...options } = {}) {
-  const storedSession = readSession()
-  let activeToken = storedSession?.access || token
+export async function apiRequest(path, { token, pharmacyId, anonymous = false, ...options } = {}) {
+  const storedSession = anonymous ? null : readSession()
+  let activeToken = anonymous ? token : storedSession?.access || token
   const send = (accessToken) => {
     const headers = new Headers(options.headers || {})
     if (options.body && !(options.body instanceof FormData)) {
