@@ -148,6 +148,14 @@ class PharmacySaaSWorkspaceTests(APITestCase):
             status=Payment.Status.COMPLETED,
         )
 
+        self.client.force_authenticate(user=owner)
+        report = self.client.get(reverse("pharmacies:workspace-report"), {"days": 30})
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["order_count"], 1)
+        self.assertEqual(report.data["completed_order_count"], 1)
+        self.assertEqual(Decimal(report.data["paid_revenue"]), Decimal("1250.00"))
+        self.assertEqual(report.data["customer_count"], 1)
+
         self.client.force_authenticate(user=self.platform_admin)
         usage = self.client.get(
             reverse("pharmacies:platform-pharmacy-usage", args=[pharmacy.id])

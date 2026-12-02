@@ -60,6 +60,17 @@ class SaaSTokenObtainPairSerializer(TokenObtainPairSerializer):
         return data
 
 
+class CustomerTokenObtainPairSerializer(SaaSTokenObtainPairSerializer):
+    """Ensure customer logins do not expose workspace claims from staff memberships."""
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        if self.user.role != User.Role.CUSTOMER:
+            raise AuthenticationFailed("This sign-in endpoint is for customer accounts.")
+        data["workspaces"] = []
+        return data
+
+
 class RegisterSerializer(serializers.ModelSerializer):
     """Serializer for customer registration."""
 

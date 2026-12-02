@@ -178,6 +178,8 @@ REST_FRAMEWORK = {
         "user": "600/hour",
         "storefront_browse": "120/minute",
         "storefront_checkout": "10/hour",
+        "pharmacy_registration": "5/hour",
+        "customer_registration": "10/hour",
     },
 }
 

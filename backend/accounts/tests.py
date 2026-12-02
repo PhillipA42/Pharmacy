@@ -7,6 +7,51 @@ User = get_user_model()
 
 
 class AuthEndpointsTests(APITestCase):
+    def test_pharmacy_owner_registration_creates_account_workspace_and_owner_membership(self):
+        response = self.client.post(
+            reverse("accounts:register-pharmacy"),
+            {
+                "owner_account": {
+                    "email": "owner@newpharmacy.co.ke",
+                    "password": "StrongPassword123!",
+                    "first_name": "Amina",
+                    "last_name": "Otieno",
+                    "phone_number": "+254700000002",
+                },
+                "name": "New Pharmacy",
+                "license_number": "PPB-NEW-001",
+                "email": "info@newpharmacy.co.ke",
+                "phone_number": "+254700000003",
+                "address": "Kenyatta Avenue",
+                "city": "Nairobi",
+                "storefront_tagline": "Care close to home",
+                "storefront_primary_color": "#123456",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        owner = User.objects.get(email="owner@newpharmacy.co.ke")
+        pharmacy_id = response.data["pharmacy"]["id"]
+        self.assertEqual(owner.role, User.Role.WORKSPACE_USER)
+        self.assertTrue(owner.check_password("StrongPassword123!"))
+        self.assertEqual(response.data["pharmacy"]["storefront_primary_color"], "#123456")
+        self.assertTrue(
+            owner.pharmacy_memberships.filter(
+                pharmacy_id=pharmacy_id,
+                role="OWNER",
+                is_active=True,
+            ).exists()
+        )
+
+        login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": owner.email, "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        self.assertEqual(login.data["workspaces"][0]["pharmacy_id"], pharmacy_id)
+
     def test_register_creates_customer_and_ignores_role_escalation(self):
         url = reverse("accounts:register")
         response = self.client.post(

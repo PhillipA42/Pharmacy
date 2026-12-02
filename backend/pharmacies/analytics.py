@@ -1,11 +1,13 @@
 from decimal import Decimal
+from datetime import timedelta
 
-from django.db.models import F, Max, Sum
+from django.db.models import Count, F, Max, Sum
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from deliveries.models import Delivery
 from inventory.models import PurchaseOrder, StockBatch, StockMovement, Supplier
-from orders.models import Customer, Order
+from orders.models import Customer, Order, OrderItem
 from payments.models import Payment
 from prescriptions.models import Prescription
 
@@ -153,4 +155,78 @@ def pharmacy_activity(pharmacy: Pharmacy, limit: int = 20) -> list[dict]:
 
     events.sort(key=lambda event: event["timestamp"], reverse=True)
     return events[:limit]
+
+
+def workspace_report(pharmacy: Pharmacy, days: int = 30) -> dict:
+    """Return an owner-facing business dashboard for a rolling date range."""
+    today = timezone.localdate()
+    start_date = today - timedelta(days=days - 1)
+    period_orders = Order.objects.filter(
+        pharmacy=pharmacy,
+        created_at__date__range=(start_date, today),
+    )
+    period_payments = Payment.objects.filter(
+        pharmacy=pharmacy,
+        status=Payment.Status.COMPLETED,
+        created_at__date__range=(start_date, today),
+    )
+
+    daily_revenue = (
+        period_payments.annotate(day=TruncDate("created_at"))
+        .values("day")
+        .annotate(amount=Sum("amount"), payment_count=Count("id"))
+        .order_by("day")
+    )
+    daily_revenue = [
+        {**row, "day": row["day"].isoformat(), "amount": str(row["amount"])}
+        for row in daily_revenue
+    ]
+    best_sellers = (
+        OrderItem.objects.filter(
+            order__pharmacy=pharmacy,
+            order__created_at__date__range=(start_date, today),
+        )
+        .exclude(order__status=Order.Status.CANCELLED)
+        .values("medication_id", "medication__name", "medication__sku")
+        .annotate(quantity_sold=Sum("quantity"), sales_amount=Sum("line_total"))
+        .order_by("-quantity_sold", "medication__name")[:5]
+    )
+    live_batches = StockBatch.objects.filter(
+        pharmacy=pharmacy,
+        is_active=True,
+        expiry_date__gte=today,
+    )
+
+    return {
+        "pharmacy_id": pharmacy.id,
+        "pharmacy_name": pharmacy.name,
+        "period_days": days,
+        "start_date": start_date,
+        "end_date": today,
+        "order_count": period_orders.count(),
+        "completed_order_count": period_orders.filter(
+            status__in=(Order.Status.COMPLETED, Order.Status.DELIVERED)
+        ).count(),
+        "pending_order_count": period_orders.filter(
+            status__in=(Order.Status.PENDING, Order.Status.CONFIRMED, Order.Status.PREPARING)
+        ).count(),
+        "paid_revenue": period_payments.aggregate(total=Sum("amount"))["total"]
+        or Decimal("0.00"),
+        "paid_payment_count": period_payments.count(),
+        "customer_count": Customer.objects.filter(
+            pharmacy=pharmacy, is_active=True
+        ).count(),
+        "low_stock_batch_count": live_batches.filter(quantity__lte=F("reorder_level")).count(),
+        "expiring_batch_count": live_batches.filter(
+            expiry_date__lte=today + timedelta(days=30)
+        ).count(),
+        "daily_revenue": daily_revenue,
+        "best_sellers": [
+            {
+                **row,
+                "sales_amount": str(row["sales_amount"]),
+            }
+            for row in best_sellers
+        ],
+    }
 

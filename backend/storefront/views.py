@@ -72,8 +72,6 @@ class StorefrontView(APIView):
     throttle_scope = "storefront_browse"
 
     def get(self, request, slug):
-        if request.user.role != User.Role.CUSTOMER:
-            return Response({"detail": "Only customer accounts can access customer prescriptions."}, status=status.HTTP_403_FORBIDDEN)
         pharmacy = get_public_pharmacy(slug)
         payload = {
             "id": pharmacy.id,
@@ -153,9 +151,12 @@ class StoreOrderCreateView(APIView):
     throttle_scope = "storefront_checkout"
 
     def post(self, request, slug):
-        if request.user.role != User.Role.CUSTOMER:
-            return Response({"detail": "Only customer accounts can submit prescriptions."}, status=status.HTTP_403_FORBIDDEN)
         pharmacy = get_public_pharmacy(slug)
+        if pharmacy.storefront_delivery_enabled is False and not pharmacy.storefront_pickup_enabled:
+            return Response(
+                {"detail": "This pharmacy is not accepting storefront orders."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         serializer = StoreOrderCreateSerializer(
             data=request.data,
             context={"request": request, "pharmacy": pharmacy},

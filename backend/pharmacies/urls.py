@@ -6,6 +6,7 @@ from .views import (
     MyWorkspacesView,
     PlatformAnalyticsView,
     PlatformPharmacyViewSet,
+    WorkspaceReportView,
     WorkspaceStaffViewSet,
 )
 
@@ -22,5 +23,6 @@ urlpatterns = [
     path("platform/analytics/", PlatformAnalyticsView.as_view(), name="platform-analytics"),
     path("workspaces/mine/", MyWorkspacesView.as_view(), name="workspace-mine"),
     path("workspaces/current/", CurrentWorkspaceView.as_view(), name="workspace-current"),
+    path("workspaces/report/", WorkspaceReportView.as_view(), name="workspace-report"),
     path("workspaces/", include(workspace_router.urls)),
 ]

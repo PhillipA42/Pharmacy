@@ -16,7 +16,7 @@ from orders.models import Customer, Order
 from payments.models import Payment
 from prescriptions.models import Prescription
 
-from .analytics import pharmacy_activity, pharmacy_usage
+from .analytics import pharmacy_activity, pharmacy_usage, workspace_report
 from .mixins import TenantScopedViewSetMixin
 from .models import Pharmacy, PharmacyStaff
 from .permissions import IsWorkspaceMember, IsWorkspaceOwner
@@ -35,6 +35,8 @@ from .serializers import (
     PharmacyUsageSerializer,
     WorkspaceMembershipSerializer,
     WorkspaceProfileUpdateSerializer,
+    WorkspaceReportQuerySerializer,
+    WorkspaceReportSerializer,
 )
 from .services import (
     add_workspace_staff,
@@ -296,6 +298,23 @@ class CurrentWorkspaceView(generics.RetrieveUpdateAPIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(PharmacySerializer(instance, context={"request": request}).data)
+
+
+class WorkspaceReportView(APIView):
+    """Return sales and inventory reporting for the authenticated pharmacy owner."""
+
+    permission_classes = [IsWorkspaceOwner]
+
+    @extend_schema(
+        parameters=[WorkspaceReportQuerySerializer],
+        responses=WorkspaceReportSerializer,
+    )
+    def get(self, request):
+        query = WorkspaceReportQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        pharmacy = resolve_workspace_membership(request).pharmacy
+        report = workspace_report(pharmacy, days=query.validated_data["days"])
+        return Response(WorkspaceReportSerializer(report).data)
 
 
 class WorkspaceStaffViewSet(

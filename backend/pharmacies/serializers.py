@@ -124,6 +124,71 @@ class PlatformPharmacyCreateSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class PharmacyOwnerRegistrationSerializer(serializers.ModelSerializer):
+    """Public signup for a pharmacy owner and their first workspace."""
+
+    owner_account = OwnerProvisionSerializer(write_only=True)
+
+    class Meta:
+        model = Pharmacy
+        fields = (
+            "owner_account",
+            "name",
+            "license_number",
+            "email",
+            "phone_number",
+            "address",
+            "city",
+            "county",
+            "logo",
+            "storefront_enabled",
+            "storefront_delivery_enabled",
+            "storefront_pickup_enabled",
+            "storefront_tagline",
+            "storefront_description",
+            "storefront_primary_color",
+            "storefront_accent_color",
+            "storefront_banner",
+            "settings",
+        )
+
+    def create(self, validated_data):
+        from .services import provision_pharmacy
+
+        owner_data = validated_data.pop("owner_account")
+        return provision_pharmacy(
+            created_by=None,
+            owner_data=owner_data,
+            **validated_data,
+        )
+
+    def to_representation(self, pharmacy):
+        owner = pharmacy.owner
+        return {
+            "owner": {
+                "id": owner.id,
+                "email": owner.email,
+                "first_name": owner.first_name,
+                "last_name": owner.last_name,
+                "role": owner.role,
+            },
+            "pharmacy": PharmacySerializer(pharmacy, context=self.context).data,
+        }
+
+
+class RegisteredOwnerSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    email = serializers.EmailField()
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    role = serializers.CharField()
+
+
+class PharmacyOwnerRegistrationResponseSerializer(serializers.Serializer):
+    owner = RegisteredOwnerSerializer()
+    pharmacy = PharmacySerializer()
+
+
 class PlatformPharmacyUpdateSerializer(serializers.ModelSerializer):
     """Platform-admin serializer for editing pharmacy workspace metadata."""
 
@@ -266,6 +331,28 @@ class PharmacyActivitySerializer(serializers.Serializer):
 
 class PharmacyActivityQuerySerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=100, default=20)
+
+
+class WorkspaceReportQuerySerializer(serializers.Serializer):
+    days = serializers.ChoiceField(choices=(7, 30, 90), default=30)
+
+
+class WorkspaceReportSerializer(serializers.Serializer):
+    pharmacy_id = serializers.IntegerField()
+    pharmacy_name = serializers.CharField()
+    period_days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    order_count = serializers.IntegerField()
+    completed_order_count = serializers.IntegerField()
+    pending_order_count = serializers.IntegerField()
+    paid_revenue = serializers.DecimalField(max_digits=16, decimal_places=2)
+    paid_payment_count = serializers.IntegerField()
+    customer_count = serializers.IntegerField()
+    low_stock_batch_count = serializers.IntegerField()
+    expiring_batch_count = serializers.IntegerField()
+    daily_revenue = serializers.ListField(child=serializers.DictField())
+    best_sellers = serializers.ListField(child=serializers.DictField())
 
 
 STAFF_ASSIGNABLE_ROLES = [
