@@ -3,6 +3,8 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from pharmacies.models import Pharmacy
+
 User = get_user_model()
 
 
@@ -50,6 +52,23 @@ class AuthEndpointsTests(APITestCase):
         self.assertEqual(pharmacy_response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(pharmacy_response.data["storefront_primary_color"], "#123456")
         self.assertTrue(owner.pharmacy_memberships.filter(pharmacy_id=pharmacy_response.data["id"], role="OWNER", is_active=True).exists())
+        pharmacy = Pharmacy.objects.get(pk=pharmacy_response.data["id"])
+        self.assertFalse(pharmacy.storefront_enabled)
+        unpublished_store = self.client.get(
+            reverse("storefront:storefront", kwargs={"slug": pharmacy.slug})
+        )
+        self.assertEqual(unpublished_store.status_code, status.HTTP_404_NOT_FOUND)
+
+        publish_response = self.client.patch(
+            reverse("pharmacies:workspace-current"),
+            {"storefront_enabled": True},
+            format="json",
+        )
+        self.assertEqual(publish_response.status_code, status.HTTP_200_OK)
+        published_store = self.client.get(
+            reverse("storefront:storefront", kwargs={"slug": pharmacy.slug})
+        )
+        self.assertEqual(published_store.status_code, status.HTTP_200_OK)
 
         second_response = self.client.post(
             reverse("accounts:register-pharmacy"),

@@ -68,17 +68,30 @@ def get_public_pharmacy_by_domain(host):
 
 
 def public_store_payload(pharmacy):
+    settings = pharmacy.settings if isinstance(pharmacy.settings, dict) else {}
+    theme = settings.get("storefront_theme")
+    if theme not in Pharmacy.StorefrontTheme.values:
+        theme = Pharmacy.StorefrontTheme.CARE
+    sections = settings.get("storefront_sections")
+    if not isinstance(sections, dict):
+        sections = {}
+
     return {
         "id": pharmacy.id,
         "name": pharmacy.name,
         "slug": pharmacy.slug,
-        "currency": pharmacy.settings.get("currency", "KES"),
+        "currency": settings.get("currency", "KES"),
         "logo": pharmacy.logo,
         "banner": pharmacy.storefront_banner,
         "tagline": pharmacy.storefront_tagline,
         "description": pharmacy.storefront_description,
         "primary_color": pharmacy.storefront_primary_color,
         "accent_color": pharmacy.storefront_accent_color,
+        "theme": theme,
+        "sections": {
+            "categories": sections.get("categories") is not False,
+            "services": sections.get("services") is not False,
+        },
         "email": pharmacy.email,
         "phone_number": pharmacy.phone_number,
         "address": pharmacy.address,

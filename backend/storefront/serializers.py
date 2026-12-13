@@ -3,6 +3,7 @@ from rest_framework import serializers
 from catalog.models import Medication
 from orders.models import Order
 from payments.models import Payment
+from pharmacies.models import Pharmacy
 from prescriptions.models import Prescription
 
 
@@ -17,6 +18,8 @@ class PublicStoreSerializer(serializers.Serializer):
     description = serializers.CharField(allow_blank=True)
     primary_color = serializers.CharField()
     accent_color = serializers.CharField()
+    theme = serializers.ChoiceField(choices=Pharmacy.StorefrontTheme.choices)
+    sections = serializers.DictField(child=serializers.BooleanField())
     email = serializers.EmailField(allow_blank=True)
     phone_number = serializers.CharField()
     address = serializers.CharField()

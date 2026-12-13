@@ -9,6 +9,8 @@ import './portal.css'
 import './workspace-module.css'
 import './commerce.css'
 import './store-flows.css'
+import './storefront-shop.css'
+import './storefront-design.css'
 import './homepage-sections.css'
 
 createRoot(document.getElementById('root')).render(

@@ -185,12 +185,20 @@ class WorkspaceProfileUpdateSerializer(serializers.ModelSerializer):
 class OwnerPharmacyCreateSerializer(serializers.ModelSerializer):
     """Create the first pharmacy workspace for an authenticated owner account."""
 
+    storefront_theme = serializers.ChoiceField(
+        choices=Pharmacy.StorefrontTheme.choices,
+        required=False,
+        default=Pharmacy.StorefrontTheme.CARE,
+        write_only=True,
+    )
+
     class Meta:
         model = Pharmacy
         fields = (
             "id", "name", "slug", "status", "license_number", "email", "phone_number", "address", "city", "county",
             "storefront_tagline", "storefront_description", "storefront_primary_color",
             "storefront_accent_color", "storefront_delivery_enabled", "storefront_pickup_enabled",
+            "storefront_theme",
         )
         read_only_fields = ("id", "slug", "status")
 
@@ -205,6 +213,11 @@ class OwnerPharmacyCreateSerializer(serializers.ModelSerializer):
         from .services import provision_pharmacy
 
         request = self.context["request"]
+        theme = validated_data.pop("storefront_theme")
+        validated_data["settings"] = {
+            "storefront_theme": theme,
+            "storefront_sections": {"categories": True, "services": True},
+        }
         try:
             return provision_pharmacy(
                 created_by=request.user,

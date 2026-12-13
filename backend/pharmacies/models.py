@@ -13,6 +13,11 @@ class Pharmacy(models.Model):
         SUSPENDED = "SUSPENDED", "Suspended"
         DEACTIVATED = "DEACTIVATED", "Deactivated"
 
+    class StorefrontTheme(models.TextChoices):
+        CARE = "care", "Care & Delivery"
+        WELLNESS = "wellness", "Wellness Market"
+        CLINICAL = "clinical", "Clean Clinical"
+
     name = models.CharField(max_length=180, unique=True)
     slug = models.SlugField(max_length=200, unique=True, blank=True)
     custom_domain = models.CharField(
@@ -41,7 +46,7 @@ class Pharmacy(models.Model):
     city = models.CharField(max_length=100)
     county = models.CharField(max_length=100, blank=True)
     logo = models.ImageField(upload_to="pharmacies/logos/", blank=True, null=True)
-    storefront_enabled = models.BooleanField(default=True)
+    storefront_enabled = models.BooleanField(default=False)
     storefront_delivery_enabled = models.BooleanField(default=True)
     storefront_pickup_enabled = models.BooleanField(default=True)
     storefront_tagline = models.CharField(max_length=180, blank=True)

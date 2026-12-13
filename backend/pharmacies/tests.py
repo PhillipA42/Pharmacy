@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from decimal import Decimal
+import json
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -100,11 +101,20 @@ class PharmacySaaSWorkspaceTests(APITestCase):
 
         patch_resp = self.client.patch(
             reverse("pharmacies:workspace-current"),
-            {"city": "Mombasa", "settings": {"currency": "KES", "tax_rate": 16}},
-            format="json",
+            {
+                "city": "Mombasa",
+                "settings": json.dumps({
+                    "currency": "KES",
+                    "tax_rate": 16,
+                    "storefront_theme": "clinical",
+                    "storefront_sections": {"categories": True, "services": False},
+                }),
+            },
+            format="multipart",
         )
         self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_resp.data["city"], "Mombasa")
+        self.assertEqual(patch_resp.data["settings"]["storefront_theme"], "clinical")
 
 
     def test_platform_usage_and_activity_are_admin_only_and_report_workspace_operations(self):
