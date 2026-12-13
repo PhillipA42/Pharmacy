@@ -214,3 +214,4 @@ CORS_ALLOWED_ORIGINS = [
     for origin in config("CORS_ALLOWED_ORIGINS", default="").split(",")
     if origin.strip()
 ]
+PHARMACY_BASE_DOMAIN = config("PHARMACY_BASE_DOMAIN", default="")

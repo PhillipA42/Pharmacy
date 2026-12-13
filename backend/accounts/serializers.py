@@ -34,19 +34,10 @@ class SaaSTokenObtainPairSerializer(TokenObtainPairSerializer):
         user = self.user
         workspaces = serialize_user_workspaces(user)
 
-        if (
-            not is_platform_admin(user)
-            and user.role == User.Role.WORKSPACE_USER
-            and not workspaces
-        ):
+        if not is_platform_admin(user) and user.role == User.Role.WORKSPACE_USER and not workspaces:
             has_any = user.pharmacy_memberships.filter(is_active=True).exists()
             if has_any:
-                raise AuthenticationFailed(
-                    "Your pharmacy workspace is currently suspended or deactivated."
-                )
-            raise AuthenticationFailed(
-                "No active pharmacy workspace is assigned to this account."
-            )
+                raise AuthenticationFailed("Your pharmacy workspace is currently suspended or deactivated.")
 
         data["user"] = {
             "id": user.id,
@@ -95,9 +86,27 @@ class RegisterSerializer(serializers.ModelSerializer):
         )
 
 
+class PharmacyOwnerAccountSerializer(RegisterSerializer):
+    """Create a pharmacy owner platform account before pharmacy setup."""
+
+    class Meta(RegisterSerializer.Meta):
+        fields = ("id", "email", "password", "first_name", "last_name", "phone_number")
+
+    def create(self, validated_data):
+        password = validated_data.pop("password")
+        return User.objects.create_user(
+            password=password,
+            role=User.Role.WORKSPACE_USER,
+            **validated_data,
+        )
+
+
 class UserSerializer(serializers.ModelSerializer):
     """Serializer for viewing and updating the authenticated user's profile."""
 
+    email = serializers.EmailField(required=False)
+    current_password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
     is_platform_admin = serializers.SerializerMethodField()
     workspaces = serializers.SerializerMethodField()
 
@@ -106,6 +115,8 @@ class UserSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "email",
+            "current_password",
+            "new_password",
             "first_name",
             "last_name",
             "phone_number",
@@ -117,7 +128,6 @@ class UserSerializer(serializers.ModelSerializer):
         )
         read_only_fields = (
             "id",
-            "email",
             "role",
             "is_platform_admin",
             "workspaces",
@@ -127,6 +137,34 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_is_platform_admin(self, obj) -> bool:
         return is_platform_admin(obj)
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exclude(pk=self.instance.pk).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return value
+
+    def validate_new_password(self, value):
+        validate_password(value, self.instance)
+        return value
+
+    def validate(self, attrs):
+        email = attrs.get("email", self.instance.email)
+        changing_email = email.casefold() != self.instance.email.casefold()
+        changing_password = bool(attrs.get("new_password"))
+        if changing_email or changing_password:
+            current_password = attrs.get("current_password")
+            if not current_password or not self.instance.check_password(current_password):
+                raise serializers.ValidationError({"current_password": "Enter your current password to change sign-in details."})
+        return attrs
+
+    def update(self, instance, validated_data):
+        validated_data.pop("current_password", None)
+        new_password = validated_data.pop("new_password", None)
+        instance = super().update(instance, validated_data)
+        if new_password:
+            instance.set_password(new_password)
+            instance.save(update_fields=["password"])
+        return instance
 
     def get_workspaces(self, obj) -> list[dict]:
         return serialize_user_workspaces(obj)

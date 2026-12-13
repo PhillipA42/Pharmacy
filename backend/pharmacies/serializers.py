@@ -8,14 +8,8 @@ User = get_user_model()
 
 
 class OwnerProvisionSerializer(serializers.Serializer):
-    """Inline serializer for creating a new pharmacy owner account during provisioning."""
-
     email = serializers.EmailField()
-    password = serializers.CharField(
-        write_only=True,
-        validators=[validate_password],
-        style={"input_type": "password"},
-    )
+    password = serializers.CharField(write_only=True, validators=[validate_password])
     first_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
     last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
     phone_number = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
@@ -126,71 +120,6 @@ class PlatformPharmacyCreateSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PharmacyOwnerRegistrationSerializer(serializers.ModelSerializer):
-    """Public signup for a pharmacy owner and their first workspace."""
-
-    owner_account = OwnerProvisionSerializer(write_only=True)
-
-    class Meta:
-        model = Pharmacy
-        fields = (
-            "owner_account",
-            "name",
-            "license_number",
-            "email",
-            "phone_number",
-            "address",
-            "city",
-            "county",
-            "logo",
-            "storefront_enabled",
-            "storefront_delivery_enabled",
-            "storefront_pickup_enabled",
-            "storefront_tagline",
-            "storefront_description",
-            "storefront_primary_color",
-            "storefront_accent_color",
-            "storefront_banner",
-            "settings",
-        )
-
-    def create(self, validated_data):
-        from .services import provision_pharmacy
-
-        owner_data = validated_data.pop("owner_account")
-        return provision_pharmacy(
-            created_by=None,
-            owner_data=owner_data,
-            **validated_data,
-        )
-
-    def to_representation(self, pharmacy):
-        owner = pharmacy.owner
-        return {
-            "owner": {
-                "id": owner.id,
-                "email": owner.email,
-                "first_name": owner.first_name,
-                "last_name": owner.last_name,
-                "role": owner.role,
-            },
-            "pharmacy": PharmacySerializer(pharmacy, context=self.context).data,
-        }
-
-
-class RegisteredOwnerSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    email = serializers.EmailField()
-    first_name = serializers.CharField()
-    last_name = serializers.CharField()
-    role = serializers.CharField()
-
-
-class PharmacyOwnerRegistrationResponseSerializer(serializers.Serializer):
-    owner = RegisteredOwnerSerializer()
-    pharmacy = PharmacySerializer()
-
-
 class PlatformPharmacyUpdateSerializer(serializers.ModelSerializer):
     """Platform-admin serializer for editing pharmacy workspace metadata."""
 
@@ -225,6 +154,7 @@ class WorkspaceProfileUpdateSerializer(serializers.ModelSerializer):
         model = Pharmacy
         fields = (
             "name",
+            "slug",
             "email",
             "phone_number",
             "address",
@@ -241,6 +171,48 @@ class WorkspaceProfileUpdateSerializer(serializers.ModelSerializer):
             "storefront_banner",
             "settings",
         )
+
+    def validate_slug(self, value):
+        normalized = value.strip().lower()
+        queryset = Pharmacy.objects.filter(slug__iexact=normalized)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError("This storefront address is already in use.")
+        return normalized
+
+
+class OwnerPharmacyCreateSerializer(serializers.ModelSerializer):
+    """Create the first pharmacy workspace for an authenticated owner account."""
+
+    class Meta:
+        model = Pharmacy
+        fields = (
+            "id", "name", "slug", "status", "license_number", "email", "phone_number", "address", "city", "county",
+            "storefront_tagline", "storefront_description", "storefront_primary_color",
+            "storefront_accent_color", "storefront_delivery_enabled", "storefront_pickup_enabled",
+        )
+        read_only_fields = ("id", "slug", "status")
+
+    def validate(self, attrs):
+        if self.context["request"].user.role != User.Role.WORKSPACE_USER:
+            raise serializers.ValidationError("Only pharmacy owner accounts can register a pharmacy.")
+        if not self.context["request"].user.is_active:
+            raise serializers.ValidationError("This account is inactive.")
+        return attrs
+
+    def create(self, validated_data):
+        from .services import provision_pharmacy
+
+        request = self.context["request"]
+        try:
+            return provision_pharmacy(
+                created_by=request.user,
+                owner_user=request.user,
+                **validated_data,
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
 
 
 class PharmacyStatusReasonSerializer(serializers.Serializer):

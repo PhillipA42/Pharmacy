@@ -1,8 +1,7 @@
 from decimal import Decimal
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
-from django.db.models import Count, F, Max, Sum
-from django.db.models.functions import TruncDate
+from django.db.models import F, Max, Sum
 from django.utils import timezone
 
 from deliveries.models import Delivery
@@ -161,30 +160,35 @@ def workspace_report(pharmacy: Pharmacy, days: int = 30) -> dict:
     """Return an owner-facing business dashboard for a rolling date range."""
     today = timezone.localdate()
     start_date = today - timedelta(days=days - 1)
+    start_at = timezone.make_aware(datetime.combine(start_date, time.min))
+    end_at = timezone.make_aware(datetime.combine(today + timedelta(days=1), time.min))
     period_orders = Order.objects.filter(
         pharmacy=pharmacy,
-        created_at__date__range=(start_date, today),
+        created_at__gte=start_at,
+        created_at__lt=end_at,
     )
     period_payments = Payment.objects.filter(
         pharmacy=pharmacy,
         status=Payment.Status.COMPLETED,
-        created_at__date__range=(start_date, today),
+        created_at__gte=start_at,
+        created_at__lt=end_at,
     )
 
-    daily_revenue = (
-        period_payments.annotate(day=TruncDate("created_at"))
-        .values("day")
-        .annotate(amount=Sum("amount"), payment_count=Count("id"))
-        .order_by("day")
-    )
+    daily_totals = {}
+    for created_at, amount in period_payments.values_list("created_at", "amount").iterator(chunk_size=1000):
+        day = timezone.localtime(created_at).date().isoformat()
+        totals = daily_totals.setdefault(day, {"amount": Decimal("0.00"), "payment_count": 0})
+        totals["amount"] += amount
+        totals["payment_count"] += 1
     daily_revenue = [
-        {**row, "day": row["day"].isoformat(), "amount": str(row["amount"])}
-        for row in daily_revenue
+        {"day": day, "amount": str(values["amount"]), "payment_count": values["payment_count"]}
+        for day, values in sorted(daily_totals.items())
     ]
     best_sellers = (
         OrderItem.objects.filter(
             order__pharmacy=pharmacy,
-            order__created_at__date__range=(start_date, today),
+            order__created_at__gte=start_at,
+            order__created_at__lt=end_at,
         )
         .exclude(order__status=Order.Status.CANCELLED)
         .values("medication_id", "medication__name", "medication__sku")

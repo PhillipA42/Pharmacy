@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -50,6 +51,17 @@ def get_public_pharmacy_by_domain(host):
         status=Pharmacy.Status.ACTIVE,
         storefront_enabled=True,
     ).first()
+    base_domain = getattr(settings, "PHARMACY_BASE_DOMAIN", "").strip().lower().rstrip(".")
+    if pharmacy is None and base_domain and host.endswith(f".{base_domain}"):
+        subdomain = host[: -(len(base_domain) + 1)]
+        if "." in subdomain:
+            raise NotFound("No published pharmacy storefront is mapped to this domain.")
+        pharmacy = Pharmacy.objects.filter(
+            slug=subdomain,
+            custom_domain__isnull=True,
+            status=Pharmacy.Status.ACTIVE,
+            storefront_enabled=True,
+        ).first()
     if pharmacy is None:
         raise NotFound("No published pharmacy storefront is mapped to this domain.")
     return pharmacy

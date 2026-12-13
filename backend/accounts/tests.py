@@ -7,17 +7,35 @@ User = get_user_model()
 
 
 class AuthEndpointsTests(APITestCase):
-    def test_pharmacy_owner_registration_creates_account_workspace_and_owner_membership(self):
-        response = self.client.post(
+    def test_owner_account_signup_precedes_authenticated_pharmacy_registration(self):
+        account_response = self.client.post(
+            reverse("accounts:register-owner"),
+            {
+                "email": "owner@newpharmacy.co.ke",
+                "password": "StrongPassword123!",
+                "first_name": "Amina",
+                "last_name": "Otieno",
+                "phone_number": "+254700000002",
+            },
+            format="json",
+        )
+        self.assertEqual(account_response.status_code, status.HTTP_201_CREATED)
+        owner = User.objects.get(email="owner@newpharmacy.co.ke")
+        self.assertEqual(owner.role, User.Role.WORKSPACE_USER)
+        self.assertFalse(owner.pharmacy_memberships.exists())
+
+        login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": owner.email, "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        self.assertEqual(login.data["workspaces"], [])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        # A pharmacy is created only after an explicit authenticated request.
+        pharmacy_response = self.client.post(
             reverse("accounts:register-pharmacy"),
             {
-                "owner_account": {
-                    "email": "owner@newpharmacy.co.ke",
-                    "password": "StrongPassword123!",
-                    "first_name": "Amina",
-                    "last_name": "Otieno",
-                    "phone_number": "+254700000002",
-                },
                 "name": "New Pharmacy",
                 "license_number": "PPB-NEW-001",
                 "email": "info@newpharmacy.co.ke",
@@ -29,29 +47,39 @@ class AuthEndpointsTests(APITestCase):
             },
             format="json",
         )
+        self.assertEqual(pharmacy_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(pharmacy_response.data["storefront_primary_color"], "#123456")
+        self.assertTrue(owner.pharmacy_memberships.filter(pharmacy_id=pharmacy_response.data["id"], role="OWNER", is_active=True).exists())
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        owner = User.objects.get(email="owner@newpharmacy.co.ke")
-        pharmacy_id = response.data["pharmacy"]["id"]
-        self.assertEqual(owner.role, User.Role.WORKSPACE_USER)
-        self.assertTrue(owner.check_password("StrongPassword123!"))
-        self.assertEqual(response.data["pharmacy"]["storefront_primary_color"], "#123456")
-        self.assertTrue(
-            owner.pharmacy_memberships.filter(
-                pharmacy_id=pharmacy_id,
-                role="OWNER",
-                is_active=True,
-            ).exists()
+        second_response = self.client.post(
+            reverse("accounts:register-pharmacy"),
+            {
+                "name": "Second Pharmacy", "license_number": "PPB-NEW-002",
+                "phone_number": "+254700000004", "address": "Kenyatta Avenue",
+                "city": "Nairobi",
+            },
+            format="json",
         )
+        self.assertEqual(second_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(owner.pharmacy_memberships.filter(is_active=True).count(), 2)
 
-        login = self.client.post(
+        owner_login = self.client.post(
             reverse("accounts:token-obtain-pair"),
             {"email": owner.email, "password": "StrongPassword123!"},
             format="json",
         )
-        self.assertEqual(login.status_code, status.HTTP_200_OK)
-        self.assertEqual(login.data["workspaces"][0]["pharmacy_id"], pharmacy_id)
-
+        self.assertEqual(owner_login.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(owner_login.data["workspaces"]), 2)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {owner_login.data['access']}")
+        memberships = self.client.get(reverse("pharmacies:workspace-mine"))
+        self.assertEqual(memberships.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(memberships.data["results"]), 2)
+        switched = self.client.get(
+            reverse("pharmacies:workspace-current"),
+            HTTP_X_PHARMACY_ID=second_response.data["id"],
+        )
+        self.assertEqual(switched.status_code, status.HTTP_200_OK)
+        self.assertEqual(switched.data["id"], second_response.data["id"])
     def test_register_creates_customer_and_ignores_role_escalation(self):
         url = reverse("accounts:register")
         response = self.client.post(
@@ -100,6 +128,34 @@ class AuthEndpointsTests(APITestCase):
         self.assertEqual(patch_resp.data["first_name"], "Alex")
         self.assertEqual(patch_resp.data["role"], User.Role.PHARMACIST)
 
+        bad_security_update = self.client.patch(
+            reverse("accounts:me"),
+            {"email": "alex@example.com", "current_password": "incorrect", "new_password": "NewVeryStrongPassword789!"},
+            format="json",
+        )
+        self.assertEqual(bad_security_update.status_code, status.HTTP_400_BAD_REQUEST)
+        security_update = self.client.patch(
+            reverse("accounts:me"),
+            {"email": "alex@example.com", "current_password": "StrongPassword123!", "new_password": "NewVeryStrongPassword789!"},
+            format="json",
+        )
+        self.assertEqual(security_update.status_code, status.HTTP_200_OK)
+        self.assertEqual(security_update.data["email"], "alex@example.com")
+        user = User.objects.get(pk=security_update.data["id"])
+        self.assertTrue(user.check_password("NewVeryStrongPassword789!"))
+        old_login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "pharmacist@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        new_login = self.client.post(
+            reverse("accounts:token-obtain-pair"),
+            {"email": "alex@example.com", "password": "NewVeryStrongPassword789!"},
+            format="json",
+        )
+        self.assertEqual(new_login.status_code, status.HTTP_200_OK)
+
     def test_platform_admin_user_management_and_workspace_login_claims(self):
         workspace_user = User.objects.create_user(
             email="owner@goodhealth.co.ke",
@@ -107,13 +163,14 @@ class AuthEndpointsTests(APITestCase):
             role=User.Role.WORKSPACE_USER,
         )
 
-        # Workspace user with no assigned pharmacy cannot log in
+        # Workspace user can sign in before creating or joining a pharmacy.
         no_ws_login = self.client.post(
             reverse("accounts:token-obtain-pair"),
             {"email": "owner@goodhealth.co.ke", "password": "StrongPassword123!"},
             format="json",
         )
-        self.assertEqual(no_ws_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(no_ws_login.status_code, status.HTTP_200_OK)
+        self.assertEqual(no_ws_login.data["workspaces"], [])
 
         # Workspace user cannot access platform user list
         self.client.force_authenticate(user=workspace_user)

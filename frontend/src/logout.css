@@ -1,0 +1,6 @@
+.owner-signout-button,.dashboard-signout-button,.module-signout-button,.owner-setup-logout{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #e3eae4;border-radius:7px;background:#fff;color:#5f7065;font-size:10px;font-weight:600;white-space:nowrap;cursor:pointer}
+.owner-signout-button,.dashboard-signout-button,.module-signout-button{height:34px}
+.owner-setup-logout{height:32px}
+.owner-signout-button:hover,.dashboard-signout-button:hover,.module-signout-button:hover,.owner-setup-logout:hover{border-color:#b9d4c4;background:#f7fbf8;color:#267557}
+.owner-setup-header-actions{display:flex;align-items:center;gap:8px}
+@media(max-width:680px){.owner-signout-button,.dashboard-signout-button,.module-signout-button{height:31px;padding:0 8px;font-size:9px}.owner-setup-header-actions{gap:5px}.owner-setup-logout{padding:0 8px;font-size:9px}}

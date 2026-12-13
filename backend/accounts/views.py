@@ -5,16 +5,14 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from drf_spectacular.utils import extend_schema
 from rest_framework.throttling import ScopedRateThrottle
 
-from pharmacies.serializers import (
-    PharmacyOwnerRegistrationResponseSerializer,
-    PharmacyOwnerRegistrationSerializer,
-)
+from pharmacies.serializers import OwnerPharmacyCreateSerializer
 
 from .models import User
 from .permissions import IsPlatformAdmin
 from .serializers import (
     AdminUserSerializer,
     RegisterSerializer,
+    PharmacyOwnerAccountSerializer,
     CustomerTokenObtainPairSerializer,
     SaaSTokenObtainPairSerializer,
     UserSerializer,
@@ -42,26 +40,20 @@ class RegisterView(generics.CreateAPIView):
     throttle_scope = "customer_registration"
 
 
-class PharmacyOwnerRegisterView(generics.CreateAPIView):
-    """Create a pharmacy owner account and its initial pharmacy workspace."""
+class PharmacyOwnerAccountRegisterView(generics.CreateAPIView):
+    """Register an owner account before collecting pharmacy information."""
 
-    serializer_class = PharmacyOwnerRegistrationSerializer
+    serializer_class = PharmacyOwnerAccountSerializer
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "pharmacy_registration"
 
-    @extend_schema(
-        request=PharmacyOwnerRegistrationSerializer,
-        responses={201: PharmacyOwnerRegistrationResponseSerializer},
-    )
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        pharmacy = serializer.save()
-        return Response(
-            serializer.to_representation(pharmacy),
-            status=status.HTTP_201_CREATED,
-        )
+
+class PharmacyOwnerRegisterView(generics.CreateAPIView):
+    """Create a pharmacy workspace for the authenticated owner."""
+
+    serializer_class = OwnerPharmacyCreateSerializer
+    permission_classes = [permissions.IsAuthenticated]
 
 
 class MeView(generics.RetrieveUpdateAPIView):

@@ -7,6 +7,7 @@ from .views import (
     CustomerTokenObtainPairView,
     MeView,
     PharmacyOwnerRegisterView,
+    PharmacyOwnerAccountRegisterView,
     RegisterView,
     SaaSTokenObtainPairView,
 )
@@ -18,8 +19,9 @@ router.register("users", AdminUserViewSet, basename="user")
 
 urlpatterns = [
     path("register/", RegisterView.as_view(), name="register"),
+    path("register/owner/", PharmacyOwnerAccountRegisterView.as_view(), name="register-owner"),
     path(
-        "register/pharmacy/",
+        "pharmacies/",
         PharmacyOwnerRegisterView.as_view(),
         name="register-pharmacy",
     ),

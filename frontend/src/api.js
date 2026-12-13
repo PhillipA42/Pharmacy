@@ -30,7 +30,12 @@ export async function apiRequest(path, { token, pharmacyId, anonymous = false, .
   const payload = response.status === 204 ? null : await response.json().catch(() => null)
   if (!response.ok) {
     const detail = payload?.detail
-    const message = Array.isArray(detail) ? detail.join(' ') : detail || payload?.message
+    const fieldErrors = payload && typeof payload === 'object'
+      ? Object.entries(payload).filter(([key]) => key !== 'detail').flatMap(([field, errors]) =>
+        (Array.isArray(errors) ? errors : [errors]).map((error) => `${field === 'non_field_errors' ? '' : `${field}: `}${error}`),
+      )
+      : []
+    const message = Array.isArray(detail) ? detail.join(' ') : detail || fieldErrors.join(' ') || payload?.message
     const error = new Error(message || `Request failed (${response.status}).`)
     error.status = response.status
     throw error

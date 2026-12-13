@@ -147,7 +147,6 @@ class PharmacySaaSWorkspaceTests(APITestCase):
             method=Payment.Method.CASH,
             status=Payment.Status.COMPLETED,
         )
-
         self.client.force_authenticate(user=owner)
         report = self.client.get(reverse("pharmacies:workspace-report"), {"days": 30})
         self.assertEqual(report.status_code, status.HTTP_200_OK)
