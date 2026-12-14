@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FileText,
   LayoutDashboard,
+  LayoutTemplate,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -27,11 +28,13 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest } from "./api.js";
+import StorefrontTemplateGallery from "./StorefrontTemplateGallery.jsx";
 import "./owner-workspace.css";
 
 const sections = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "pharmacies", label: "My Pharmacies", icon: Building2 },
+  { id: "templates", label: "Storefront Templates", icon: LayoutTemplate },
   { id: "orders", label: "Orders", icon: ShoppingBag },
   { id: "analytics", label: "Analytics", icon: TrendingUp },
   { id: "billing", label: "Subscriptions & Billing", icon: CreditCard },
@@ -537,6 +540,7 @@ export default function OwnerWorkspace({
               }}
             />
           )}
+          {section === "templates" && <StorefrontTemplateGallery />}
           {section === "orders" && (
             <OrdersPage
               {...{
@@ -627,6 +631,9 @@ function OverviewPage({
   onManageStore,
   markRead,
 }) {
+  const pharmacyNeedsPublishing = pharmacies.find(
+    (pharmacy) => pharmacy.status === "ACTIVE" && !pharmacy.storefront_enabled,
+  );
   const setupSteps = [
     {
       title: "Create your first pharmacy",
@@ -647,11 +654,11 @@ function OverviewPage({
     {
       title: "Publish a storefront",
       detail: "Make your pharmacy website available to customers.",
-      done: publishedCount > 0,
-      action: pharmacies[0]
-        ? () => onManageStore(pharmacies[0].pharmacy_id, "Storefront")
+      done: pharmacies.length > 0 && !pharmacyNeedsPublishing,
+      action: pharmacyNeedsPublishing
+        ? () => onManageStore(pharmacyNeedsPublishing.pharmacy_id, "Storefront")
         : null,
-      actionLabel: "Set up storefront",
+      actionLabel: "Open Storefront Design",
     },
   ];
   const recentNotifications = notifications.slice(0, 4);
@@ -966,6 +973,7 @@ function PharmaciesPage({
               pharmacy={pharmacy}
               report={reports[pharmacy.pharmacy_id]}
               onManage={() => onManageStore(pharmacy.pharmacy_id, "Overview")}
+              onPublish={() => onManageStore(pharmacy.pharmacy_id, "Storefront")}
             />
           ))}
           <button
@@ -984,7 +992,7 @@ function PharmaciesPage({
   );
 }
 
-function PharmacyCard({ pharmacy, report, onManage }) {
+function PharmacyCard({ pharmacy, report, onManage, onPublish }) {
   const title = pharmacy.name || pharmacy.pharmacy_name;
   const published = Boolean(
     pharmacy.storefront_enabled && pharmacy.status === "ACTIVE",
@@ -1042,18 +1050,20 @@ function PharmacyCard({ pharmacy, report, onManage }) {
         <button className="owner-primary-button" onClick={onManage}>
           Manage Store <ArrowRight size={15} />
         </button>
-        <a
-          className={`owner-view-store ${published ? "" : "disabled"}`}
-          href={published ? storeUrl : undefined}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(event) => {
-            if (!published) event.preventDefault();
-          }}
-          aria-disabled={!published}
-        >
-          View Store <ExternalLink size={14} />
-        </a>
+        {published ? (
+          <a
+            className="owner-view-store"
+            href={storeUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View Store <ExternalLink size={14} />
+          </a>
+        ) : (
+          <button className="owner-view-store owner-publish-store" onClick={onPublish}>
+            Publish Store <ArrowRight size={14} />
+          </button>
+        )}
       </div>
     </article>
   );

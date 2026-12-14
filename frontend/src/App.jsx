@@ -4,6 +4,7 @@ import PharmacyDashboard from './PharmacyDashboard.jsx'
 import PlatformAdministration from './PlatformAdministration.jsx'
 import PublicSite from './PublicSite.jsx'
 import Storefront from './Storefront.jsx'
+import StoreOrderTracking from './StoreOrderTracking.jsx'
 import { apiRequest } from './api.js'
 
 export default function App() {
@@ -11,6 +12,10 @@ export default function App() {
   if (path === '/dashboard' || path === '/dashboard/login') return <PharmacyDashboard />
   if (path === '/signup') return <PublicSite initialRegistrationOpen />
   if (path === '/admin' || path.startsWith('/admin/')) return <PlatformAdministration />
+  const trackingMatch = path.match(/^\/store\/([^/]+)\/track\/([^/]+)$/)
+  if (trackingMatch) {
+    return <StoreOrderTracking slug={decodeURIComponent(trackingMatch[1])} token={trackingMatch[2]} />
+  }
   const storeMatch = path.match(/^\/store\/([^/]+)$/)
   if (storeMatch) return <Storefront slug={decodeURIComponent(storeMatch[1])} />
   if (path === '/') return <RootDomainRoute />

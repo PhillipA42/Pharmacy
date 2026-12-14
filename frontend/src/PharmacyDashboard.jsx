@@ -285,12 +285,7 @@ function App() {
 
   function handleLogout() {
     clearSession();
-    setSession(null);
-    setWorkspace(null);
-    setReport(null);
-    setOrders([]);
-    setError("");
-    window.history.replaceState({}, "", "/dashboard/login");
+    window.location.assign("/");
   }
 
   function changeWorkspace(value) {
@@ -343,10 +338,10 @@ function App() {
           setSession(nextSession);
           setWorkspace(null);
           setCreatingPharmacy(false);
-          setActivePage("Overview");
+          setActivePage("Storefront");
           setOperationalMode(true);
           const url = new URL(
-            dashboardUrl("Overview", pharmacy.id),
+            dashboardUrl("Storefront", pharmacy.id),
             window.location.origin,
           );
           url.searchParams.set("mode", "pharmacy");
@@ -1105,7 +1100,7 @@ function LoginScreen({ onLogin, error }) {
 function OwnerPharmacySetup({ onCreated, onBack, onLogout }) {
   const session = readSession();
   const [step, setStep] = useState(0);
-  const [selectedTemplate, setSelectedTemplate] = useState("community");
+  const [selectedTemplate, setSelectedTemplate] = useState("professional");
   const [form, setForm] = useState({
     name: "",
     license_number: "",
@@ -1114,12 +1109,12 @@ function OwnerPharmacySetup({ onCreated, onBack, onLogout }) {
     address: "",
     city: "",
     county: "",
-    storefront_tagline: "Care close to home",
+    storefront_tagline: "Your health, our priority.",
     storefront_description:
-      "Trusted pharmacy care and everyday essentials, right in your neighborhood.",
-    storefront_primary_color: "#176B57",
-    storefront_accent_color: "#F3B33D",
-    storefront_theme: "care",
+      "Shop trusted pharmacy essentials and get the care you need, close to home.",
+    storefront_primary_color: "#087F5B",
+    storefront_accent_color: "#D1FAE5",
+    storefront_theme: "professional",
     storefront_delivery_enabled: true,
     storefront_pickup_enabled: true,
   });
@@ -1129,6 +1124,50 @@ function OwnerPharmacySetup({ onCreated, onBack, onLogout }) {
     setForm((current) => ({ ...current, [key]: value }));
 
   const templates = [
+    {
+      id: "professional",
+      name: "Professional pharmacy",
+      description: "A clean emerald storefront with familiar, easy-to-use shopping.",
+      primary: "#087F5B",
+      accent: "#D1FAE5",
+      theme: "professional",
+      tagline: "Your health, our priority.",
+      storefrontDescription:
+        "Shop trusted pharmacy essentials and get the care you need, close to home.",
+    },
+    {
+      id: "luxury",
+      name: "Luxury wellness",
+      description: "An editorial forest-and-gold look for a premium wellness brand.",
+      primary: "#163D32",
+      accent: "#C5A46D",
+      theme: "luxury",
+      tagline: "Thoughtfully selected for your wellbeing",
+      storefrontDescription:
+        "Discover carefully selected healthcare and wellness essentials from your trusted pharmacy.",
+    },
+    {
+      id: "clinical-care",
+      name: "Clinical care",
+      description: "A clear, reassuring storefront centered on pharmacy services and prescriptions.",
+      primary: "#1976D2",
+      accent: "#14B8A6",
+      theme: "clinical_care",
+      tagline: "Healthcare you can trust, care you deserve.",
+      storefrontDescription:
+        "Explore healthcare essentials, submit prescriptions securely, and contact your pharmacy team for support.",
+    },
+    {
+      id: "digital-pharmacy",
+      name: "Digital pharmacy",
+      description: "A contemporary teal-and-violet experience for connected pharmacy services.",
+      primary: "#0F9D9A",
+      accent: "#8B5CF6",
+      theme: "digital_pharmacy",
+      tagline: "Healthcare, reimagined for you.",
+      storefrontDescription:
+        "Discover healthcare essentials, manage prescriptions, and order with convenient digital pharmacy services.",
+    },
     {
       id: "community",
       name: "Community care",
@@ -1166,9 +1205,9 @@ function OwnerPharmacySetup({ onCreated, onBack, onLogout }) {
       id: "custom",
       name: "Start from scratch",
       description: "Choose your own colors and storefront message.",
-      primary: "#176B57",
-      accent: "#F3B33D",
-      theme: "care",
+      primary: "#087F5B",
+      accent: "#D1FAE5",
+      theme: "simple",
       tagline: "",
       storefrontDescription: "",
     },
@@ -1311,7 +1350,7 @@ function OwnerPharmacySetup({ onCreated, onBack, onLogout }) {
                     aria-pressed={selectedTemplate === template.id}
                   >
                     <span
-                      className="owner-template-preview"
+                      className={`owner-template-preview owner-template-preview-${template.theme}`}
                       style={{
                         "--template-primary": template.primary,
                         "--template-accent": template.accent,

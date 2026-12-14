@@ -171,6 +171,164 @@
   border-radius: 3px;
   background: #ffffffa8;
 }
+.owner-template-preview-professional > span {
+  right: 34%;
+}
+.owner-template-preview-professional::after {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  width: 23%;
+  height: 37px;
+  border-radius: 4px;
+  background: linear-gradient(145deg, #d8eee2, #f8fffa);
+  content: "";
+}
+.owner-template-preview-luxury {
+  background: #faf7f0;
+}
+.owner-template-preview-luxury > span {
+  right: 39%;
+  height: 50px;
+  background: linear-gradient(120deg, #163d32, #40594b);
+}
+.owner-template-preview-luxury > b {
+  bottom: 49px;
+  width: 36%;
+  background: #c5a46d;
+}
+.owner-template-preview-luxury > small {
+  right: 9px;
+  bottom: 9px;
+  width: 31%;
+  height: 50px;
+  border-radius: 28px 4px 4px;
+  background: linear-gradient(145deg, #d8decd, #9daa91);
+}
+.owner-template-preview-clinical_care {
+  background: #eff6ff;
+}
+.owner-template-preview-clinical_care > span {
+  height: 29px;
+  background: linear-gradient(105deg, #12345b, #1976d2);
+}
+.owner-template-preview-clinical_care > b {
+  bottom: 36px;
+  width: 50%;
+  background: #14b8a6;
+}
+.owner-template-preview-clinical_care > small {
+  right: 9px;
+  bottom: 9px;
+  left: 9px;
+  width: auto;
+  height: 12px;
+  background: #d7e9fc;
+}
+.owner-template-preview-digital_pharmacy {
+  background: #f0fdfa;
+}
+.owner-template-preview-digital_pharmacy > span {
+  right: 34%;
+  border: 1px solid #ffffff55;
+  border-radius: 10px;
+  background: linear-gradient(115deg, #172554, #0f9d9a);
+}
+.owner-template-preview-digital_pharmacy::after {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  width: 25%;
+  height: 37px;
+  border: 1px solid #0f9d9a30;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #fff, #d9f7f1);
+  content: "";
+}
+.owner-template-preview-care {
+  background: #f4f7f2;
+}
+.owner-template-preview-care > span {
+  right: 9px;
+  height: 46px;
+  background: linear-gradient(125deg, #064d40, #176b57);
+}
+.owner-template-preview-care > b {
+  right: 28%;
+  bottom: 37px;
+  left: 28%;
+  width: auto;
+  background: #f5b54d;
+}
+.owner-template-preview-care > small {
+  right: 30%;
+  left: 30%;
+  width: auto;
+}
+.owner-template-preview-wellness {
+  background: #f0f8f2;
+}
+.owner-template-preview-wellness > span {
+  right: 42%;
+  border-radius: 45% 5px 5px;
+  background: linear-gradient(145deg, #dcebdd, #9fbea3);
+}
+.owner-template-preview-wellness > b {
+  right: 12px;
+  bottom: 42px;
+  left: 62%;
+  width: auto;
+  background: #5f8c68;
+}
+.owner-template-preview-wellness > small {
+  right: 12px;
+  bottom: 27px;
+  left: 62%;
+  width: auto;
+}
+.owner-template-preview-clinical {
+  background: #f1f7fc;
+}
+.owner-template-preview-clinical > span {
+  right: 51%;
+  background: #12345b;
+}
+.owner-template-preview-clinical > b {
+  right: 9px;
+  bottom: 44px;
+  left: 55%;
+  width: auto;
+  background: #2874c8;
+}
+.owner-template-preview-clinical > small {
+  right: 9px;
+  bottom: 14px;
+  left: 55%;
+  width: auto;
+  height: 24px;
+  background: #dceaf6;
+}
+.owner-template-preview-simple {
+  background: #fff;
+}
+.owner-template-preview-simple > span {
+  right: 9px;
+  bottom: 21px;
+  height: 19px;
+  border: 1px solid #edf1ee;
+  background: #f8faf8;
+}
+.owner-template-preview-simple > b {
+  bottom: 43px;
+  background: #087f5b;
+}
+.owner-template-preview-simple > small {
+  right: 15px;
+  bottom: 27px;
+  width: 26%;
+  height: 3px;
+  background: #d6e0d8;
+}
 .owner-template-card-copy {
   display: grid;
   gap: 4px;

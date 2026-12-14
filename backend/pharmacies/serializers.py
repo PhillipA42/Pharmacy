@@ -188,7 +188,7 @@ class OwnerPharmacyCreateSerializer(serializers.ModelSerializer):
     storefront_theme = serializers.ChoiceField(
         choices=Pharmacy.StorefrontTheme.choices,
         required=False,
-        default=Pharmacy.StorefrontTheme.CARE,
+        default=Pharmacy.StorefrontTheme.PROFESSIONAL,
         write_only=True,
     )
 
@@ -216,7 +216,16 @@ class OwnerPharmacyCreateSerializer(serializers.ModelSerializer):
         theme = validated_data.pop("storefront_theme")
         validated_data["settings"] = {
             "storefront_theme": theme,
-            "storefront_sections": {"categories": True, "services": True},
+            "storefront_sections": {
+                "categories": True,
+                "services": True,
+                "featured": True,
+                "promotion": True,
+                "bestsellers": True,
+                "benefits": True,
+                "brands": True,
+                "editorial": True,
+            },
         }
         try:
             return provision_pharmacy(

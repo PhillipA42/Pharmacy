@@ -69,7 +69,7 @@ export default function PlatformAdministration() {
     } catch (requestError) { setError(requestError.message) }
   }
 
-  function signOut() { clearSession(); setSession(null); setPharmacies([]); setAnalytics(null) }
+  function signOut() { clearSession(); window.location.assign("/") }
 
   if (!session?.access || !session.user?.is_platform_admin) return <main className="admin-login-page"><form className="login-card" onSubmit={signIn}><a className="brand" href="/"><span className="brand-mark"><Activity size={21} /></span><span>pharmora<span className="brand-dot">.</span></span></a><span className="hero-kicker">PLATFORM OPERATIONS</span><h1>Administrator sign in</h1><p>Sign in with a Pharmora platform administrator account.</p><label>Email<input type="email" autoComplete="username" required value={login.email} onChange={(event) => setLogin({ ...login, email: event.target.value })} /></label><label>Password<input type="password" autoComplete="current-password" required value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} /></label>{error && <div className="api-error" role="alert">{error}</div>}<button className="primary-button login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button></form></main>
 

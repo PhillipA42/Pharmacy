@@ -215,3 +215,4 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 PHARMACY_BASE_DOMAIN = config("PHARMACY_BASE_DOMAIN", default="")
+MPESA_CALLBACK_URL = config("MPESA_CALLBACK_URL", default="")

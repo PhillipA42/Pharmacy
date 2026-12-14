@@ -1,21 +1,40 @@
+from decimal import Decimal
+
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from pharmacies.mixins import TenantScopedViewSetMixin
-from pharmacies.permissions import IsWorkspaceCashierOrAbove, IsWorkspacePharmacistOrOwner
+from pharmacies.permissions import (
+    IsWorkspaceCashierOrAbove,
+    IsWorkspaceOwner,
+    IsWorkspacePharmacistOrOwner,
+)
+from pharmacies.tenant import resolve_workspace_membership
 
-from .models import Payment
+from .models import MpesaAccount, Payment
+from .mpesa import (
+    mpesa_callback_configured,
+    mpesa_checkout_enabled,
+    verify_mpesa_callback_signature,
+)
 from .serializers import (
     PaymentConfirmSerializer,
     PaymentInitiateSerializer,
     PaymentPayloadSerializer,
     PaymentSerializer,
+    MpesaAccountSetupSerializer,
 )
-from .services import confirm_payment, fail_payment, initiate_payment, refund_payment
+from .services import (
+    confirm_payment,
+    fail_payment,
+    initiate_payment,
+    refund_payment,
+)
 
 
 class PaymentViewSet(
@@ -139,3 +158,162 @@ class PaymentViewSet(
     def refund(self, request, pk=None):
         """Mark a completed payment as refunded (pharmacist or owner only)."""
         return self._run_payment_action(request, PaymentPayloadSerializer, refund_payment)
+
+
+class MpesaAccountView(APIView):
+    permission_classes = [IsWorkspaceOwner]
+
+    def _response(self, account):
+        return {
+            "configured": bool(account and account.is_configured),
+            "checkout_enabled": mpesa_checkout_enabled(account),
+            "callback_ready": mpesa_callback_configured(),
+            "environment": account.environment if account else MpesaAccount.Environment.SANDBOX,
+            "shortcode": account.shortcode if account else "",
+            "transaction_type": (
+                account.transaction_type
+                if account
+                else MpesaAccount.TransactionType.PAYBILL
+            ),
+        }
+
+    def get(self, request):
+        pharmacy = resolve_workspace_membership(request).pharmacy
+        account = MpesaAccount.objects.filter(pharmacy=pharmacy).first()
+        return Response(self._response(account))
+
+    def put(self, request):
+        pharmacy = resolve_workspace_membership(request).pharmacy
+        account = MpesaAccount.objects.filter(pharmacy=pharmacy).first()
+        serializer = MpesaAccountSetupSerializer(
+            data=request.data,
+            context={"account": account},
+        )
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        if account is None:
+            account = MpesaAccount(pharmacy=pharmacy)
+        for field in ("environment", "shortcode", "transaction_type"):
+            setattr(account, field, values[field])
+        for field in ("consumer_key", "consumer_secret", "passkey"):
+            if values.get(field):
+                setattr(account, field, values[field])
+        account.save()
+        return Response(self._response(account))
+
+
+class MpesaCallbackView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        try:
+            pharmacy_id = int(request.query_params["pharmacy_id"])
+            payment_id = int(request.query_params["payment_id"])
+            signature = request.query_params["signature"]
+        except (KeyError, TypeError, ValueError):
+            return Response(
+                {"detail": "Invalid payment callback reference."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not verify_mpesa_callback_signature(
+            pharmacy_id=pharmacy_id,
+            payment_id=payment_id,
+            signature=signature,
+        ):
+            return Response(
+                {"detail": "Invalid payment callback signature."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        payment = (
+            Payment.objects.select_related("pharmacy", "order")
+            .filter(pk=payment_id, pharmacy_id=pharmacy_id, method=Payment.Method.MPESA)
+            .first()
+        )
+        if payment is None:
+            return Response(
+                {"detail": "Payment not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        body = request.data.get("Body") if isinstance(request.data, dict) else None
+        callback = body.get("stkCallback", {}) if isinstance(body, dict) else {}
+        checkout_request_id = callback.get("CheckoutRequestID")
+        expected_checkout_request_id = payment.provider_payload.get(
+            "checkout_request_id"
+        )
+        if not checkout_request_id or (
+            expected_checkout_request_id
+            and checkout_request_id != expected_checkout_request_id
+        ) or (
+            not expected_checkout_request_id
+            and payment.provider_payload.get("initiation_status")
+            not in {"REQUESTING", "UNKNOWN"}
+        ):
+            return Response(
+                {"detail": "Payment callback does not match the pending request."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if payment.status != Payment.Status.PENDING:
+            return Response({"ResultCode": 0, "ResultDesc": "Callback already processed."})
+
+        try:
+            result_code = int(callback.get("ResultCode"))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Invalid M-Pesa callback result."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        provider_payload = {
+            "checkout_request_id": checkout_request_id,
+            "stk_callback": callback,
+        }
+        if result_code != 0:
+            fail_payment(
+                payment.id,
+                pharmacy=payment.pharmacy,
+                provider_payload=provider_payload,
+            )
+            return Response({"ResultCode": 0, "ResultDesc": "Callback accepted."})
+
+        metadata = callback.get("CallbackMetadata", {}).get("Item", [])
+        values = {
+            item.get("Name"): item.get("Value")
+            for item in metadata
+            if isinstance(item, dict) and item.get("Name")
+        }
+        try:
+            paid_amount = Decimal(str(values["Amount"]))
+            receipt = str(values["MpesaReceiptNumber"])
+            paid_phone = str(values["PhoneNumber"])
+        except (KeyError, ArithmeticError, ValueError):
+            return Response(
+                {"detail": "M-Pesa callback is missing payment confirmation details."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if paid_amount != payment.amount:
+            return Response(
+                {"detail": "M-Pesa callback amount does not match the order total."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if paid_phone != payment.phone_number:
+            return Response(
+                {"detail": "M-Pesa callback phone number does not match the checkout."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            confirm_payment(
+                payment.id,
+                pharmacy=payment.pharmacy,
+                transaction_reference=receipt,
+                provider_payload=provider_payload,
+            )
+        except DjangoValidationError as exc:
+            return Response(
+                {"detail": exc.messages},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"ResultCode": 0, "ResultDesc": "Payment confirmed."})

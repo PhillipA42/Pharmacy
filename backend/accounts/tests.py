@@ -54,6 +54,10 @@ class AuthEndpointsTests(APITestCase):
         self.assertTrue(owner.pharmacy_memberships.filter(pharmacy_id=pharmacy_response.data["id"], role="OWNER", is_active=True).exists())
         pharmacy = Pharmacy.objects.get(pk=pharmacy_response.data["id"])
         self.assertFalse(pharmacy.storefront_enabled)
+        self.assertEqual(
+            pharmacy.settings["storefront_theme"],
+            Pharmacy.StorefrontTheme.PROFESSIONAL,
+        )
         unpublished_store = self.client.get(
             reverse("storefront:storefront", kwargs={"slug": pharmacy.slug})
         )
@@ -75,12 +79,56 @@ class AuthEndpointsTests(APITestCase):
             {
                 "name": "Second Pharmacy", "license_number": "PPB-NEW-002",
                 "phone_number": "+254700000004", "address": "Kenyatta Avenue",
-                "city": "Nairobi",
+                "city": "Nairobi", "storefront_theme": "luxury",
             },
             format="json",
         )
         self.assertEqual(second_response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(owner.pharmacy_memberships.filter(is_active=True).count(), 2)
+        self.assertEqual(
+            Pharmacy.objects.get(pk=second_response.data["id"]).settings[
+                "storefront_theme"
+            ],
+            Pharmacy.StorefrontTheme.LUXURY,
+        )
+        third_response = self.client.post(
+            reverse("accounts:register-pharmacy"),
+            {
+                "name": "Clinical Pharmacy",
+                "license_number": "PPB-NEW-003",
+                "phone_number": "+254700000005",
+                "address": "Kenyatta Avenue",
+                "city": "Nairobi",
+                "storefront_theme": Pharmacy.StorefrontTheme.CLINICAL_CARE,
+            },
+            format="json",
+        )
+        self.assertEqual(third_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            Pharmacy.objects.get(pk=third_response.data["id"]).settings[
+                "storefront_theme"
+            ],
+            Pharmacy.StorefrontTheme.CLINICAL_CARE,
+        )
+        fourth_response = self.client.post(
+            reverse("accounts:register-pharmacy"),
+            {
+                "name": "Digital Pharmacy",
+                "license_number": "PPB-NEW-004",
+                "phone_number": "+254700000006",
+                "address": "Kenyatta Avenue",
+                "city": "Nairobi",
+                "storefront_theme": Pharmacy.StorefrontTheme.DIGITAL_PHARMACY,
+            },
+            format="json",
+        )
+        self.assertEqual(fourth_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            Pharmacy.objects.get(pk=fourth_response.data["id"]).settings[
+                "storefront_theme"
+            ],
+            Pharmacy.StorefrontTheme.DIGITAL_PHARMACY,
+        )
+        self.assertEqual(owner.pharmacy_memberships.filter(is_active=True).count(), 4)
 
         owner_login = self.client.post(
             reverse("accounts:token-obtain-pair"),
@@ -88,11 +136,11 @@ class AuthEndpointsTests(APITestCase):
             format="json",
         )
         self.assertEqual(owner_login.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(owner_login.data["workspaces"]), 2)
+        self.assertEqual(len(owner_login.data["workspaces"]), 4)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {owner_login.data['access']}")
         memberships = self.client.get(reverse("pharmacies:workspace-mine"))
         self.assertEqual(memberships.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(memberships.data["results"]), 2)
+        self.assertEqual(len(memberships.data["results"]), 4)
         switched = self.client.get(
             reverse("pharmacies:workspace-current"),
             HTTP_X_PHARMACY_ID=second_response.data["id"],

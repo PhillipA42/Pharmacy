@@ -1,7 +1,9 @@
+from urllib.parse import urlparse
+
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -13,9 +15,16 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from catalog.models import Category, Medication
-from orders.models import Customer, Order
+from orders.models import Customer, Order, OrderItem
 from orders.services import cancel_order, create_order
-from payments.models import Payment
+from payments.models import MpesaAccount, Payment
+from payments.mpesa import (
+    MpesaRequestRejected,
+    MpesaTransportError,
+    initiate_stk_push,
+    mpesa_checkout_enabled,
+)
+from payments.services import fail_payment
 from pharmacies.models import Pharmacy
 from accounts.models import User
 from prescriptions.models import Prescription
@@ -69,18 +78,43 @@ def get_public_pharmacy_by_domain(host):
 
 def public_store_payload(pharmacy):
     settings = pharmacy.settings if isinstance(pharmacy.settings, dict) else {}
+    currency = settings.get("currency", "KES")
     theme = settings.get("storefront_theme")
     if theme not in Pharmacy.StorefrontTheme.values:
-        theme = Pharmacy.StorefrontTheme.CARE
+        theme = Pharmacy.StorefrontTheme.PROFESSIONAL
     sections = settings.get("storefront_sections")
     if not isinstance(sections, dict):
         sections = {}
+    details = settings.get("storefront_details")
+    if not isinstance(details, dict):
+        details = {}
+
+    def safe_url(value):
+        if not isinstance(value, str):
+            return ""
+        value = value.strip()
+        parsed = urlparse(value)
+        return value if parsed.scheme in {"http", "https"} and parsed.netloc else ""
+
+    def safe_text(value, max_length):
+        return value[:max_length] if isinstance(value, str) else ""
+
+    clinical_services = details.get("clinical_services", [])
+    if isinstance(clinical_services, str):
+        clinical_services = clinical_services.splitlines()
+    if not isinstance(clinical_services, list):
+        clinical_services = []
+    clinical_services = [
+        service.strip()[:80]
+        for service in clinical_services
+        if isinstance(service, str) and service.strip()
+    ][:8]
 
     return {
         "id": pharmacy.id,
         "name": pharmacy.name,
         "slug": pharmacy.slug,
-        "currency": settings.get("currency", "KES"),
+        "currency": currency,
         "logo": pharmacy.logo,
         "banner": pharmacy.storefront_banner,
         "tagline": pharmacy.storefront_tagline,
@@ -91,7 +125,42 @@ def public_store_payload(pharmacy):
         "sections": {
             "categories": sections.get("categories") is not False,
             "services": sections.get("services") is not False,
+            "featured": sections.get("featured") is not False,
+            "promotion": sections.get("promotion") is not False,
+            "bestsellers": sections.get("bestsellers") is not False,
+            "benefits": sections.get("benefits") is not False,
+            "brands": sections.get("brands") is not False,
+            "editorial": sections.get("editorial") is not False,
         },
+        "details": {
+            "promotion_title": safe_text(details.get("promotion_title", ""), 140),
+            "promotion_description": safe_text(
+                details.get("promotion_description", ""), 500
+            ),
+            "editorial_title": safe_text(details.get("editorial_title", ""), 140),
+            "editorial_description": safe_text(
+                details.get("editorial_description", ""), 500
+            ),
+            "editorial_url": safe_url(details.get("editorial_url")),
+            "opening_hours": (
+                details.get("opening_hours", "")[:500]
+                if isinstance(details.get("opening_hours", ""), str)
+                else ""
+            ),
+            "privacy_policy_url": safe_url(details.get("privacy_policy_url")),
+            "returns_policy_url": safe_url(details.get("returns_policy_url")),
+            "instagram_url": safe_url(details.get("instagram_url")),
+            "facebook_url": safe_url(details.get("facebook_url")),
+            "clinical_services": clinical_services,
+        },
+        "license_number": (
+            pharmacy.license_number
+            if theme in {
+                Pharmacy.StorefrontTheme.CLINICAL_CARE,
+                Pharmacy.StorefrontTheme.DIGITAL_PHARMACY,
+            }
+            else ""
+        ),
         "email": pharmacy.email,
         "phone_number": pharmacy.phone_number,
         "address": pharmacy.address,
@@ -100,7 +169,44 @@ def public_store_payload(pharmacy):
         "accepts_delivery": pharmacy.storefront_delivery_enabled,
         "accepts_pickup": pharmacy.storefront_pickup_enabled,
         "accepts_prescriptions": True,
+        "mpesa_enabled": mpesa_checkout_enabled(
+            getattr(pharmacy, "mpesa_account", None),
+            currency,
+        ),
     }
+
+
+def start_storefront_mpesa_payment(payment, pharmacy):
+    account = MpesaAccount.objects.filter(pharmacy=pharmacy).first()
+    if not mpesa_checkout_enabled(account):
+        fail_payment(
+            payment.id,
+            pharmacy=pharmacy,
+            provider_payload={"initiation_error": "M-Pesa is not configured."},
+        )
+        return "M-Pesa is not configured for this pharmacy. Use the tracking link to retry after setup."
+    payment.provider_payload = {"initiation_status": "REQUESTING"}
+    payment.save(update_fields=["provider_payload", "updated_at"])
+    try:
+        result = initiate_stk_push(payment=payment, account=account)
+    except MpesaRequestRejected as exc:
+        fail_payment(
+            payment.id,
+            pharmacy=pharmacy,
+            provider_payload={"initiation_error": str(exc)},
+        )
+        return f"M-Pesa could not start: {exc} Retry from the order tracking page."
+    except MpesaTransportError as exc:
+        payment.provider_payload = {"initiation_status": "UNKNOWN"}
+        payment.save(update_fields=["provider_payload", "updated_at"])
+        return str(exc)
+    payment.refresh_from_db()
+    payment.provider_payload = {**payment.provider_payload, **result}
+    payment.phone_number = result["phone_number"]
+    payment.save(update_fields=["provider_payload", "phone_number", "updated_at"])
+    return result.get("customer_message") or (
+        "Approve the M-Pesa payment request on your phone."
+    )
 
 
 class StorefrontDomainResolverView(APIView):
@@ -117,6 +223,16 @@ class StorefrontDomainResolverView(APIView):
 
 def product_queryset(pharmacy):
     today = timezone.localdate()
+    completed_order_count = (
+        OrderItem.objects.filter(
+            medication_id=OuterRef("pk"),
+            order__pharmacy=pharmacy,
+            order__status__in=(Order.Status.DELIVERED, Order.Status.COMPLETED),
+        )
+        .values("medication_id")
+        .annotate(total=Count("id"))
+        .values("total")[:1]
+    )
     return (
         Medication.objects.filter(
             pharmacy=pharmacy,
@@ -134,7 +250,12 @@ def product_queryset(pharmacy):
                     ),
                 ),
                 0,
-            )
+            ),
+            orders_count=Coalesce(
+                Subquery(completed_order_count, output_field=IntegerField()),
+                Value(0),
+                output_field=IntegerField(),
+            ),
         )
         .select_related("category")
     )
@@ -275,6 +396,17 @@ class StoreOrderCreateView(APIView):
                 )
             items.append({"medication": product, "quantity": item["quantity"]})
 
+        if data["payment_method"] == Payment.Method.MPESA:
+            order_total = sum(
+                item["medication"].unit_price * item["quantity"]
+                for item in items
+            )
+            if order_total != order_total.to_integral_value():
+                return Response(
+                    {"detail": "M-Pesa checkout requires whole KSh amounts."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         with transaction.atomic():
             if request.user.is_authenticated:
                 customer, _ = Customer.objects.get_or_create(
@@ -341,6 +473,11 @@ class StoreOrderCreateView(APIView):
                     phone_number=data["phone_number"],
                 )
 
+        payment_message = ""
+        if payment and payment.method == Payment.Method.MPESA:
+            payment_message = start_storefront_mpesa_payment(payment, pharmacy)
+            payment.refresh_from_db()
+
         return Response(
             PublicOrderSerializer(
                 {
@@ -351,6 +488,8 @@ class StoreOrderCreateView(APIView):
                     "payment_status": payment.status if payment else "NOT_REQUIRED",
                     "tracking_token": order.customer_access_token,
                     "created_at": order.created_at,
+                    "payment_method": payment.method if payment else "",
+                    "payment_message": payment_message,
                 }
             ).data,
             status=status.HTTP_201_CREATED,
@@ -377,13 +516,25 @@ class StoreOrderTrackView(APIView):
     def get(self, request, slug, token):
         order = self._order(slug, token)
         payment = order.payments.order_by("-created_at").first()
+        pharmacy_settings = (
+            order.pharmacy.settings
+            if isinstance(order.pharmacy.settings, dict)
+            else {}
+        )
+        payment_payload = payment.provider_payload if payment else {}
         payload = {
             "pharmacy_name": order.pharmacy.name,
             "order_number": order.order_number,
             "status": order.status,
             "fulfillment": "DELIVERY" if order.sale_type == Order.SaleType.DELIVERY else "PICKUP",
+            "currency": pharmacy_settings.get("currency", "KES"),
             "total_amount": order.total_amount,
             "payment_status": payment.status if payment else "",
+            "payment_method": payment.method if payment else "",
+            "payment_message": (
+                payment_payload.get("initiation_error")
+                or payment_payload.get("customer_message", "")
+            ),
             "items": [
                 {
                     "name": item.medication.name,
@@ -405,6 +556,15 @@ class StoreOrderTrackView(APIView):
                 {"detail": "Customer cancellation is only available before the pharmacy accepts the order."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        pending_mpesa = order.payments.filter(
+            method=Payment.Method.MPESA,
+            status=Payment.Status.PENDING,
+        ).exists()
+        if pending_mpesa:
+            return Response(
+                {"detail": "Wait for the M-Pesa payment result before cancelling this order."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             cancel_order(
                 order.id,
@@ -416,6 +576,72 @@ class StoreOrderTrackView(APIView):
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
         order.refresh_from_db()
         return self.get(request, slug, token)
+
+
+class StoreOrderMpesaRetryView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "storefront_checkout"
+
+    def post(self, request, slug, token):
+        pharmacy = get_public_pharmacy(slug)
+        order = get_object_or_404(
+            Order.objects.select_related("customer").filter(pharmacy=pharmacy),
+            customer_access_token=token,
+        )
+        if order.status == Order.Status.CANCELLED:
+            return Response(
+                {"detail": "A cancelled order cannot be paid."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        payment = order.payments.order_by("-created_at").first()
+        if payment is not None and payment.method != Payment.Method.MPESA:
+            return Response(
+                {"detail": "This order was not created with M-Pesa checkout."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if payment is not None and payment.status == Payment.Status.COMPLETED:
+            return Response(
+                {"detail": "This order has already been paid."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if payment is not None and payment.status == Payment.Status.PENDING:
+            return Response({
+                "payment_status": payment.status,
+                "payment_message": (
+                    "The M-Pesa request is still pending. Check your phone before trying again."
+                ),
+            })
+
+        account = MpesaAccount.objects.filter(pharmacy=pharmacy).first()
+        currency = (
+            pharmacy.settings.get("currency", "KES")
+            if isinstance(pharmacy.settings, dict)
+            else "KES"
+        )
+        if not mpesa_checkout_enabled(account, currency):
+            return Response(
+                {"detail": "M-Pesa is not configured for this pharmacy."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payment = Payment.objects.create(
+            pharmacy=pharmacy,
+            order=order,
+            customer=order.customer,
+            amount=order.total_amount,
+            method=Payment.Method.MPESA,
+            status=Payment.Status.PENDING,
+            phone_number=order.delivery_phone or (
+                order.customer.phone_number if order.customer else ""
+            ),
+        )
+        payment_message = start_storefront_mpesa_payment(payment, pharmacy)
+        payment.refresh_from_db()
+        return Response({
+            "payment_status": payment.status,
+            "payment_message": payment_message,
+        })
 
 
 class StoreMyOrdersView(APIView):
@@ -435,13 +661,23 @@ class StoreMyOrdersView(APIView):
         payload = []
         for order in orders:
             payment = order.payments.order_by("-created_at").first()
+            pharmacy_settings = (
+                pharmacy.settings if isinstance(pharmacy.settings, dict) else {}
+            )
+            payment_payload = payment.provider_payload if payment else {}
             payload.append({
                 "pharmacy_name": pharmacy.name,
                 "order_number": order.order_number,
                 "status": order.status,
                 "fulfillment": "DELIVERY" if order.sale_type == Order.SaleType.DELIVERY else "PICKUP",
+                "currency": pharmacy_settings.get("currency", "KES"),
                 "total_amount": order.total_amount,
                 "payment_status": payment.status if payment else "",
+                "payment_method": payment.method if payment else "",
+                "payment_message": (
+                    payment_payload.get("initiation_error")
+                    or payment_payload.get("customer_message", "")
+                ),
                 "items": [
                     {
                         "name": item.medication.name,

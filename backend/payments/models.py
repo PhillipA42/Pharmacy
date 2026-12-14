@@ -6,6 +6,8 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
 
+from .fields import EncryptedTextField
+
 
 def generate_transaction_reference() -> str:
     """Generate a unique internal payment reference."""
@@ -93,3 +95,44 @@ class Payment(models.Model):
 
     def __str__(self):
         return f"{self.transaction_reference} - {self.order.order_number} ({self.status})"
+
+
+class MpesaAccount(models.Model):
+    class Environment(models.TextChoices):
+        SANDBOX = "SANDBOX", "Sandbox"
+        PRODUCTION = "PRODUCTION", "Production"
+
+    class TransactionType(models.TextChoices):
+        PAYBILL = "CustomerPayBillOnline", "PayBill"
+        BUY_GOODS = "CustomerBuyGoodsOnline", "Till / Buy Goods"
+
+    pharmacy = models.OneToOneField(
+        "pharmacies.Pharmacy",
+        on_delete=models.CASCADE,
+        related_name="mpesa_account",
+    )
+    environment = models.CharField(
+        max_length=12,
+        choices=Environment.choices,
+        default=Environment.SANDBOX,
+    )
+    shortcode = models.CharField(max_length=12)
+    transaction_type = models.CharField(
+        max_length=32,
+        choices=TransactionType.choices,
+        default=TransactionType.PAYBILL,
+    )
+    consumer_key = EncryptedTextField()
+    consumer_secret = EncryptedTextField()
+    passkey = EncryptedTextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_configured(self):
+        return all(
+            (self.shortcode, self.consumer_key, self.consumer_secret, self.passkey)
+        )
+
+    def __str__(self):
+        return f"M-Pesa account for {self.pharmacy.name}"

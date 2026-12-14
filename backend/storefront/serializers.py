@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from catalog.models import Medication
 from orders.models import Order
+from payments.mpesa import mpesa_checkout_enabled
 from payments.models import Payment
 from pharmacies.models import Pharmacy
 from prescriptions.models import Prescription
@@ -20,14 +21,17 @@ class PublicStoreSerializer(serializers.Serializer):
     accent_color = serializers.CharField()
     theme = serializers.ChoiceField(choices=Pharmacy.StorefrontTheme.choices)
     sections = serializers.DictField(child=serializers.BooleanField())
+    details = serializers.DictField()
     email = serializers.EmailField(allow_blank=True)
     phone_number = serializers.CharField()
     address = serializers.CharField()
     city = serializers.CharField()
     county = serializers.CharField(allow_blank=True)
+    license_number = serializers.CharField()
     accepts_delivery = serializers.BooleanField()
     accepts_pickup = serializers.BooleanField()
     accepts_prescriptions = serializers.BooleanField()
+    mpesa_enabled = serializers.BooleanField()
 
 
 class PublicStoreDirectorySerializer(serializers.Serializer):
@@ -49,6 +53,7 @@ class PublicStorefrontSummarySerializer(serializers.Serializer):
 class StoreProductSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     available_stock = serializers.IntegerField(read_only=True)
+    orders_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Medication
@@ -57,6 +62,7 @@ class StoreProductSerializer(serializers.ModelSerializer):
             "dosage_form", "strength", "pack_size", "manufacturer",
             "description", "unit_price", "requires_prescription", "image",
             "category", "category_name", "available_stock",
+            "orders_count",
         )
         read_only_fields = fields
 
@@ -82,6 +88,7 @@ class StoreOrderCreateSerializer(serializers.Serializer):
         choices=[
             (Payment.Method.CASH, "Cash on pickup"),
             (Payment.Method.CASH_ON_DELIVERY, "Cash on delivery"),
+            (Payment.Method.MPESA, "M-Pesa"),
         ],
     )
     items = StoreOrderItemInputSerializer(many=True, min_length=1, max_length=30)
@@ -99,10 +106,24 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             if attrs["fulfillment"] == "DELIVERY"
             else Payment.Method.CASH
         )
-        if attrs["payment_method"] != expected_method:
+        if attrs["payment_method"] not in {expected_method, Payment.Method.MPESA}:
             raise serializers.ValidationError({
-                "payment_method": "Choose cash on delivery for delivery orders or cash on pickup for pickup orders."
+                "payment_method": "Choose cash on delivery, cash on pickup, or M-Pesa."
             })
+        if attrs["payment_method"] == Payment.Method.MPESA:
+            account = getattr(pharmacy, "mpesa_account", None)
+            currency = (
+                pharmacy.settings.get("currency", "KES")
+                if isinstance(pharmacy.settings, dict)
+                else "KES"
+            )
+            if not mpesa_checkout_enabled(account, currency):
+                raise serializers.ValidationError({
+                    "payment_method": "M-Pesa checkout is not enabled for this pharmacy yet."
+                })
+            from payments.mpesa import normalize_mpesa_phone
+
+            attrs["phone_number"] = normalize_mpesa_phone(attrs["phone_number"])
 
         if attrs["fulfillment"] == "DELIVERY" and not attrs.get("delivery_address", "").strip():
             raise serializers.ValidationError({"delivery_address": "A delivery address is required."})
@@ -124,6 +145,8 @@ class PublicOrderSerializer(serializers.Serializer):
     payment_status = serializers.CharField()
     tracking_token = serializers.UUIDField()
     created_at = serializers.DateTimeField()
+    payment_method = serializers.CharField(required=False, allow_blank=True)
+    payment_message = serializers.CharField(required=False, allow_blank=True)
 
 
 class OrderTrackingItemSerializer(serializers.Serializer):
@@ -138,8 +161,11 @@ class OrderTrackingSerializer(serializers.Serializer):
     order_number = serializers.CharField()
     status = serializers.CharField()
     fulfillment = serializers.CharField()
+    currency = serializers.CharField(required=False, allow_blank=True)
     total_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     payment_status = serializers.CharField(allow_blank=True)
+    payment_method = serializers.CharField(required=False, allow_blank=True)
+    payment_message = serializers.CharField(required=False, allow_blank=True)
     items = OrderTrackingItemSerializer(many=True)
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()

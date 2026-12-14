@@ -2,6 +2,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -13,7 +15,7 @@ from orders.models import Customer, Order
 from orders.services import create_order
 from pharmacies.models import Pharmacy, PharmacyStaff
 
-from .models import Payment
+from .models import MpesaAccount, Payment
 
 User = get_user_model()
 
@@ -137,3 +139,53 @@ class PaymentApiTests(APITestCase):
             format="json",
         )
         self.assertEqual(retry.status_code, status.HTTP_201_CREATED)
+
+    @override_settings(
+        MPESA_CALLBACK_URL="https://api.example.test/api/payments/mpesa/callback/"
+    )
+    def test_owner_mpesa_credentials_are_encrypted_and_never_returned(self):
+        owner = User.objects.create_user(
+            email="owner@example.com",
+            password="StrongPassword123!",
+            role=User.Role.WORKSPACE_USER,
+        )
+        PharmacyStaff.objects.create(
+            pharmacy=self.pharmacy,
+            user=owner,
+            role=PharmacyStaff.Role.OWNER,
+        )
+        self.client.force_authenticate(user=owner)
+        response = self.client.put(
+            reverse("payments:mpesa-account"),
+            {
+                "environment": MpesaAccount.Environment.SANDBOX,
+                "shortcode": "174379",
+                "transaction_type": MpesaAccount.TransactionType.PAYBILL,
+                "consumer_key": "owner-consumer-key",
+                "consumer_secret": "owner-consumer-secret",
+                "passkey": "owner-passkey",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["configured"])
+        self.assertTrue(response.data["checkout_enabled"])
+        self.assertNotIn("consumer_key", response.data)
+        self.assertNotIn("consumer_secret", response.data)
+        self.assertNotIn("passkey", response.data)
+
+        account = MpesaAccount.objects.get(pharmacy=self.pharmacy)
+        self.assertEqual(account.consumer_key, "owner-consumer-key")
+        self.assertEqual(account.consumer_secret, "owner-consumer-secret")
+        self.assertEqual(account.passkey, "owner-passkey")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT consumer_key FROM "
+                f"{connection.ops.quote_name(MpesaAccount._meta.db_table)} "
+                "WHERE id = %s",
+                [account.id],
+            )
+            stored_value = cursor.fetchone()[0]
+        self.assertNotEqual(stored_value, account.consumer_key)
+        self.assertNotIn(account.consumer_key, stored_value)

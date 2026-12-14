@@ -128,7 +128,7 @@ def confirm_payment(
     if order.status == Order.Status.PENDING:
         order.status = (
             Order.Status.COMPLETED
-            if order.sale_type == Order.SaleType.COUNTER
+            if order.sale_type == Order.SaleType.COUNTER and order.served_by_id
             else Order.Status.CONFIRMED
         )
         order.save(update_fields=["status", "updated_at"])

@@ -14,9 +14,14 @@ class Pharmacy(models.Model):
         DEACTIVATED = "DEACTIVATED", "Deactivated"
 
     class StorefrontTheme(models.TextChoices):
+        PROFESSIONAL = "professional", "Professional Pharmacy"
+        LUXURY = "luxury", "Luxury Wellness"
         CARE = "care", "Care & Delivery"
         WELLNESS = "wellness", "Wellness Market"
         CLINICAL = "clinical", "Clean Clinical"
+        CLINICAL_CARE = "clinical_care", "Clinical Care"
+        DIGITAL_PHARMACY = "digital_pharmacy", "Digital Pharmacy"
+        SIMPLE = "simple", "Simple Starter"
 
     name = models.CharField(max_length=180, unique=True)
     slug = models.SlugField(max_length=200, unique=True, blank=True)
@@ -53,12 +58,12 @@ class Pharmacy(models.Model):
     storefront_description = models.TextField(blank=True)
     storefront_primary_color = models.CharField(
         max_length=7,
-        default="#176B57",
+        default="#087F5B",
         validators=[RegexValidator(r"^#[0-9A-Fa-f]{6}$")],
     )
     storefront_accent_color = models.CharField(
         max_length=7,
-        default="#F3B33D",
+        default="#D1FAE5",
         validators=[RegexValidator(r"^#[0-9A-Fa-f]{6}$")],
     )
     storefront_banner = models.ImageField(

@@ -63,3 +63,34 @@ class PaymentPayloadSerializer(serializers.Serializer):
     """Optional gateway payload for failing or refunding a payment."""
 
     provider_payload = serializers.JSONField(required=False)
+
+
+class MpesaAccountSetupSerializer(serializers.Serializer):
+    environment = serializers.ChoiceField(
+        choices=(("SANDBOX", "Sandbox"), ("PRODUCTION", "Production"))
+    )
+    shortcode = serializers.RegexField(r"^\d{5,12}$", max_length=12)
+    transaction_type = serializers.ChoiceField(
+        choices=(
+            ("CustomerPayBillOnline", "PayBill"),
+            ("CustomerBuyGoodsOnline", "Till / Buy Goods"),
+        )
+    )
+    consumer_key = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, trim_whitespace=False
+    )
+    consumer_secret = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, trim_whitespace=False
+    )
+    passkey = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, trim_whitespace=False
+    )
+
+    def validate(self, attrs):
+        account = self.context.get("account")
+        for field in ("consumer_key", "consumer_secret", "passkey"):
+            if not attrs.get(field) and not getattr(account, field, ""):
+                raise serializers.ValidationError(
+                    {field: "This credential is required to enable M-Pesa."}
+                )
+        return attrs
